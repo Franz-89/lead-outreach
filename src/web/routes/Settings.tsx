@@ -5,6 +5,7 @@ import { Dialog } from '../components/Dialog';
 import { leaseView } from '../components/lease';
 import { Loaded } from '../components/Loaded';
 import { Notice } from '../components/Notice';
+import { Webhooks } from '../components/Webhooks';
 import { useSpaces } from '../components/spaces';
 import { errorText, fmtDateTime, languageName } from '../format';
 import { useAsync } from '../useAsync';
@@ -39,6 +40,7 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
       <Loaded state={settings} what="le impostazioni di questo PC">
         {(s) => <ThisPc settings={s} onChanged={settings.reload} />}
       </Loaded>
+      <Webhooks />
     </div>
   );
 }

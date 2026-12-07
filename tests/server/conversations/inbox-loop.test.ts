@@ -9,6 +9,7 @@ import { createDraftSource, readDraft, approveDraft, discardDraft, saveDraft } f
 import { InboxLoop, type InboxImap, type InboxLoopDeps } from '../../../src/server/conversations/inbox-loop.js';
 import { inboundLog, inboundRetry, leadsCache, mailboxState, queue, sendLog } from '../../../src/server/db/schema.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
+import { EventBus, listEventsSince, type AppEvent } from '../../../src/server/events/bus.js';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { readExclusions } from '../../../src/server/jira/space-config.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
@@ -686,5 +687,92 @@ describe('InboxLoop', () => {
     await discardDraft(client, h.issue.key, () => ({ deleteDraft: async () => Promise.reject(new Error('imap down')) }));
     expect(await readDraft(client, h.issue.key)).toBeNull();
     await discardDraft(client, h.issue.key); // nothing left: no error
+  });
+});
+
+describe('InboxLoop events', () => {
+  const recorder = () => {
+    const list: AppEvent[] = [];
+    return { list, emit: (e: AppEvent) => void list.push(e) };
+  };
+  const types = (r: { list: AppEvent[] }) => r.list.map((e) => e.type);
+
+  it('a saved draft emits draft.created once, with identifiers and status and never the draft text', async () => {
+    const db = openDb(':memory:');
+    const bus = new EventBus(db, { now: () => new Date('2026-12-07T10:00:00Z') });
+    const h = harness({ extra: { events: bus } });
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
+    await h.loop.tick();
+    const stored = listEventsSince(db, '2000-01-01T00:00:00.000Z');
+    expect(stored.map((e) => e.type)).toEqual(['draft.created']);
+    expect(stored[0]).toMatchObject({ spaceKey: 'LO', issueKey: h.issue.key, data: { status: 'da approvare' } });
+    const json = JSON.stringify(stored);
+    expect(json).not.toContain('restiamo a disposizione');
+    expect(json).not.toContain('Proposta');
+    expect(json).not.toContain('mario@example.it');
+  });
+
+  it('the same email delivered twice emits once', async () => {
+    const events = recorder();
+    const h = harness({ extra: { events } });
+    const raw = fixture('reply-long-quote-it.eml');
+    h.imap.messages = [{ uid: 1, raw }, { uid: 2, raw }];
+    await h.loop.tick();
+    expect(types(events)).toEqual(['draft.created']);
+  });
+
+  it('a reply that leaves the lead where it was (already richiede attenzione) emits nothing', async () => {
+    const events = recorder();
+    const h = harness({ status: 'richiede attenzione', extra: { events } });
+    h.aiAnswer.current = new Error('claude is not authenticated');
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
+    await h.loop.tick();
+    expect(status(h)).toBe('richiede attenzione');
+    expect(events.list).toEqual([]);
+  });
+
+  it('a transition to richiede attenzione emits conversation.needs_attention', async () => {
+    const events = recorder();
+    const h = harness({ extra: { events } });
+    h.aiAnswer.current = new Error('claude is not authenticated');
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
+    await h.loop.tick();
+    expect(events.list).toEqual([{ type: 'conversation.needs_attention', spaceKey: 'LO', issueKey: h.issue.key, data: { status: 'richiede attenzione' } }]);
+  });
+
+  it('conclusa, unsubscribe by subject, AI unsubscribe and bounce each emit their event', async () => {
+    const concluded = recorder();
+    const a = harness({ autoMode: true, extra: { events: concluded } });
+    a.aiAnswer.current = { classificazione: 'conclusa', motivo: 'thanks only', bozza: 'Prego!' };
+    a.imap.messages = [{ uid: 1, raw: reply({ body: 'Perfetto, grazie mille per le informazioni, buona giornata a voi.' }) }];
+    await a.loop.tick();
+    expect(types(concluded)).toEqual(['conversation.concluded']);
+
+    const bySubject = recorder();
+    const b = harness({ extra: { events: bySubject } });
+    b.imap.messages = [{ uid: 1, raw: reply({ subject: 'Disiscrizione', body: 'Vi prego di cancellarmi.' }) }];
+    await b.loop.tick();
+    expect(types(bySubject)).toEqual(['lead.unsubscribed']);
+
+    const byAi = recorder();
+    const c = harness({ extra: { events: byAi } });
+    c.aiAnswer.current = { classificazione: 'disiscrizione', motivo: 'asks to stop' };
+    c.imap.messages = [{ uid: 1, raw: reply({ body: 'Non scrivetemi piu per favore, rimuovete il mio indirizzo.' }) }];
+    await c.loop.tick();
+    expect(types(byAi)).toEqual(['lead.unsubscribed']);
+
+    const bounced = recorder();
+    const d = harness({ extra: { events: bounced } });
+    d.imap.messages = [{ uid: 1, raw: fixture('bounce-ionos.eml') }];
+    await d.loop.tick();
+    expect(bounced.list).toEqual([{ type: 'lead.bounced', spaceKey: 'LO', issueKey: d.issue.key, data: { status: 'rimbalzato' } }]);
+  });
+
+  it('a bounce of a lead already rimbalzato emits nothing', async () => {
+    const events = recorder();
+    const h = harness({ status: 'rimbalzato', extra: { events } });
+    h.imap.messages = [{ uid: 1, raw: fixture('bounce-ionos.eml') }];
+    await h.loop.tick();
+    expect(events.list).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ import { type LocalSettings } from '../../../src/server/config/local-settings.js
 import { MemorySecretStore } from '../../../src/server/config/secrets.js';
 import { leadsCache } from '../../../src/server/db/schema.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
+import type { AppEvent } from '../../../src/server/events/bus.js';
 import { HealthService } from '../../../src/server/health/service.js';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
@@ -55,6 +56,10 @@ export interface Harness {
   prompts: string[];
   jobs: JobRunner;
   health: HealthService;
+  /** Events the API caused. */
+  events: AppEvent[];
+  /** The fake behind the webhook test button. */
+  sendTest: ReturnType<typeof vi.fn>;
   jiraConfigured: { current: boolean };
   /** Config issue of the space LO with its shared configuration property. */
   seedSpace(cfg?: SpaceConfig): void;
@@ -123,6 +128,8 @@ export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harnes
   };
   const jobs = new JobRunner(db, {});
   const health = new HealthService(db, fakeResolver({}), () => new Date('2026-12-07T10:00:00Z'), async () => 'ok');
+  const events: AppEvent[] = [];
+  const sendTest = vi.fn<(id: string) => Promise<{ ok: boolean; status?: number; error?: string }>>(async () => ({ ok: true, status: 200 }));
   const jiraConfigured = { current: opts.jira ?? true };
   const deps: ApiDeps = {
     db,
@@ -149,6 +156,8 @@ export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harnes
     jobs,
     ai,
     runtime,
+    events: { emit: (e) => void events.push(e) },
+    webhooks: { sendTest },
     now: () => new Date('2026-12-07T10:00:00Z'),
   };
   const app = await buildApp(deps);
@@ -165,6 +174,8 @@ export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harnes
     prompts,
     jobs,
     health,
+    events,
+    sendTest,
     jiraConfigured,
     seedSpace(cfg = testConfig()) {
       const issue = fake.addIssue('LO', '[Lead Outreach] Configurazione', ['lead-outreach-config']);

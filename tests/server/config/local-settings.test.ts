@@ -60,4 +60,17 @@ describe('local settings', () => {
     expect(() => saveSettings({ mailboxes: [{ ...mailbox, dkimSelectors: [] }] }, temp())).toThrow();
     expect(() => saveSettings({ mailboxes: [{ ...mailbox, dkimSelectors: [1] }] } as never, temp())).toThrow();
   });
+
+  it('stores webhooks with a keyring key, off by default, http(s) only, and never a secret', () => {
+    const hook = { id: 'wh_abcdefghij', url: 'https://hooks.example.test/in', secretKey: 'webhook:wh_abcdefghij', events: ['draft.created'] };
+    const dir = temp();
+    const saved = saveSettings({ webhooks: [hook] }, dir);
+    expect(saved.webhooks).toEqual([{ ...hook, enabled: false }]);
+    expect(loadSettings(dir).webhooks).toEqual([{ ...hook, enabled: false }]);
+    expect(() => saveSettings({ webhooks: [{ ...hook, url: 'ftp://x.test' }] }, temp())).toThrow();
+    expect(() => saveSettings({ webhooks: [{ ...hook, url: 'file:///etc/passwd' }] }, temp())).toThrow();
+    expect(() => saveSettings({ webhooks: [{ ...hook, secret: 'plain-text' }] } as never, temp())).toThrow();
+    expect(() => saveSettings({ webhooks: [{ ...hook, events: ['mail.sent'] }] } as never, temp())).toThrow();
+  });
 });
+

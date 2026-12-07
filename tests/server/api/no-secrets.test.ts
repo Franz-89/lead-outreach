@@ -8,6 +8,7 @@ afterAll(() => server.close());
 
 const PASSWORD = 'pw-never-echo-0451';
 const TOKEN = 'tok-never-echo-0451';
+const WEBHOOK_SECRET = 'whsec-never-echo-0451';
 
 /** Every key at any depth of a parsed JSON value. */
 function keysOf(value: unknown, out: string[] = []): string[] {
@@ -74,22 +75,35 @@ describe('no secret ever leaves through the API', () => {
       ['GET', '/api/spaces/LO/badges'],
       ['GET', '/api/settings'],
       ['PUT', '/api/settings/ai', { provider: 'claude' }],
+      ['GET', '/api/webhooks'],
+      ['POST', '/api/webhooks', { url: 'https://hooks.example.test/in', secret: WEBHOOK_SECRET, events: ['draft.created'] }],
+      ['POST', '/api/webhooks', { url: 'ftp://bad.example.test', secret: WEBHOOK_SECRET, events: ['draft.created'] }],
+      ['PUT', '/api/webhooks/WEBHOOK_ID', { enabled: true, secret: WEBHOOK_SECRET }],
+      ['POST', '/api/webhooks/WEBHOOK_ID/test'],
+      ['GET', '/api/webhooks'],
+      ['DELETE', '/api/webhooks/WEBHOOK_ID'],
       ['GET', '/api/no-such-route'],
     ];
     const statuses: Record<string, number> = {};
-    for (const [method, url, body] of requests) {
+    let webhookId = 'wh_unknown0000';
+    for (const [method, rawUrl, body] of requests) {
+      const url = rawUrl.replace('WEBHOOK_ID', webhookId);
       const res = await h.inject(method, url, body);
+      if (method === 'POST' && url === '/api/webhooks' && res.status === 201) webhookId = res.json.webhook.id;
       statuses[`${method} ${url}`] = res.status;
       const label = `${method} ${url} (${res.status})`;
       expect(res.raw, label).not.toContain(PASSWORD);
       expect(res.raw, label).not.toContain(TOKEN);
-      expect(keysOf(res.json).filter((k) => /password|token|secret/i.test(k)), label).toEqual([]);
+      expect(res.raw, label).not.toContain(WEBHOOK_SECRET);
+      // `hasSecret` is the one allowed name: a boolean that says a secret is stored, never the secret.
+      expect(keysOf(res.json).filter((k) => /password|token|secret/i.test(k) && k !== 'hasSecret'), label).toEqual([]);
     }
     // The walk is only meaningful if the routes were really exercised.
     expect(statuses['POST /api/setup/mailboxes/sender@example.com/test']).toBe(200);
     expect(statuses['GET /api/settings']).toBe(200);
     expect(statuses['POST /api/setup/mailboxes']).toBeDefined();
     expect(Object.values(statuses).filter((s) => s === 200).length).toBeGreaterThanOrEqual(20);
-    expect(JSON.stringify(h.settings.current)).not.toMatch(/pw-never|tok-never/);
+    expect(statuses['POST /api/webhooks']).toBeDefined();
+    expect(JSON.stringify(h.settings.current)).not.toMatch(/pw-never|tok-never|whsec-never/);
   });
 });

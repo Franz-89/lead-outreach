@@ -12,6 +12,7 @@ import { logActivity } from '../jira/activity.js';
 import { JiraError, type JiraClient } from '../jira/client.js';
 import { parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { addExclusion } from '../jira/space-config.js';
+import { cachedLeadStatus, emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { composeEmail } from '../mail/compose.js';
 import type { ImapMailbox } from '../mail/imap.js';
@@ -69,6 +70,8 @@ export interface InboxLoopDeps {
   onBounce?: (mailbox: string) => void;
   onError?: (err: unknown) => void;
   scheduler?: InboxScheduler;
+  /** Receives the events of the transitions this loop causes; absent = nobody listens. */
+  events?: EventSink;
 }
 
 export interface InboxTickResult {
@@ -415,7 +418,9 @@ export class InboxLoop {
       const { client, db } = this.deps;
       const note = `risposta non elaborata (${key}): controllare la casella ${ctx.address}`;
       try {
+        const from = cachedLeadStatus(db, target.origin.issueKey);
         await setLeadStatus(client, target.cfg, target.origin.issueKey, 'richiede attenzione', {}, db);
+        emitLeadTransition(this.deps.events, { spaceKey: target.cfg.spaceKey, issueKey: target.origin.issueKey, from, to: 'richiede attenzione' });
       } catch {
         // best effort: the issue may not exist any more
       }
@@ -448,7 +453,9 @@ export class InboxLoop {
   private async onBounce(cfg: SpaceConfig, row: Origin): Promise<void> {
     const { client, db } = this.deps;
     await addExclusion(client, cfg.spaceKey, { address: row.recipient, reason: 'bounce', at: this.now().toUTC().toISO()! });
+    const from = cachedLeadStatus(db, row.issueKey);
     await setLeadStatus(client, cfg, row.issueKey, 'rimbalzato', {}, db);
+    emitLeadTransition(this.deps.events, { spaceKey: cfg.spaceKey, issueKey: row.issueKey, from, to: 'rimbalzato' });
   }
 
   private async onAutoReply(cfg: SpaceConfig, row: Origin, returnDate: string | undefined): Promise<void> {
@@ -509,6 +516,7 @@ export class InboxLoop {
     if (reply.isUnsubscribe) {
       await this.excludeAll(cfg, [lead.email, reply.from]);
       await setLeadStatus(client, cfg, row.issueKey, 'disiscritto', {}, db);
+      emitLeadTransition(this.deps.events, { spaceKey: cfg.spaceKey, issueKey: row.issueKey, from: lead.status, to: 'disiscritto' });
       return { kind: 'unsubscribe', receivedAt };
     }
 
@@ -588,6 +596,11 @@ export class InboxLoop {
     // and the send loop moves the lead to `in conversazione` once the email is out.
     const status: OutreachStatus = decision.sendNow ? 'da approvare' : decision.status;
     await setLeadStatus(client, cfg, row.issueKey, status, {}, db);
+    // Emitted only now that the status is written: a pass repeated after a crash in between emits once.
+    if (decision.draft && fullDraft !== undefined) {
+      this.deps.events?.emit({ type: 'draft.created', spaceKey: cfg.spaceKey, issueKey: row.issueKey, data: { status } });
+    }
+    emitLeadTransition(this.deps.events, { spaceKey: cfg.spaceKey, issueKey: row.issueKey, from: lead.status, to: status });
     if (decision.sendNow) this.needsRequeue = true;
     return { kind: decision.exclude ? 'unsubscribe' : 'reply', receivedAt };
   }

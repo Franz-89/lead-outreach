@@ -20,6 +20,7 @@ import {
   type SpaceRuntime,
 } from '../../../src/server/scheduler/sender.js';
 import type { MailboxLocal } from '../../../src/server/config/local-settings.js';
+import type { AppEvent, EventSink } from '../../../src/server/events/bus.js';
 import { fakeResolver, dnsError } from '../health/fake-resolver.js';
 
 const ROME = { zone: 'Europe/Rome' };
@@ -138,6 +139,7 @@ interface Options {
   spaces?: Record<string, string>; // spaceKey -> mailbox
   firstUseDate?: string;
   mx?: 'ok' | 'none' | 'dns-error';
+  events?: EventSink;
 }
 
 function harness(opts: Options = {}): Harness {
@@ -200,6 +202,7 @@ function harness(opts: Options = {}): Harness {
     drafts: { listApproved: async () => drafts, markSent },
     languageReady,
     rng: () => 0, // minimum gap: 90 s
+    ...(opts.events ? { events: opts.events } : {}),
   };
   const loop = new SendLoop(deps);
   return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, markSent, languageReady, loop, leads: [], templates, cfgs };
@@ -665,5 +668,51 @@ describe('recoverClaims', () => {
     expect(h.jira.status('LO-1')).toBe('richiede attenzione');
     expect(h.jira.status('LO-2')).toBe('primo contatto inviato');
     expect(JSON.stringify(h.jira.comments[0]?.body)).toContain('invio non confermato: controllare Inviati');
+  });
+});
+
+describe('SendLoop events', () => {
+  const recorder = () => {
+    const list: AppEvent[] = [];
+    return { list, emit: (e: AppEvent) => void list.push(e) };
+  };
+
+  it('flagging a lead after an SMTP failure emits conversation.needs_attention, once', async () => {
+    const events = recorder();
+    const h = harness({ events });
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    h.smtp.send.mockRejectedValueOnce(new Error('connection reset'));
+    await h.loop.tick(T0);
+    await h.loop.tick(T0.plus({ minutes: 10 }));
+    expect(events.list).toEqual([{ type: 'conversation.needs_attention', spaceKey: 'LO', issueKey: 'LO-1', data: { status: 'richiede attenzione' } }]);
+  });
+
+  it('an invalid recipient emits conversation.needs_attention', async () => {
+    const events = recorder();
+    const h = harness({ mx: 'none', events });
+    enqueue(h, 'LO', 1, 'a@nomx.example', 'da contattare');
+    await h.loop.tick(T0);
+    expect(events.list.map((e) => [e.type, e.issueKey])).toEqual([['conversation.needs_attention', 'LO-1']]);
+  });
+
+  it('a normal send emits nothing', async () => {
+    const events = recorder();
+    const h = harness({ events });
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    await h.loop.tick(T0);
+    expect(events.list).toEqual([]);
+  });
+
+  it('recoverClaims emits conversation.needs_attention for each flagged lead and nothing for a finalized one', async () => {
+    const events = recorder();
+    const h = harness();
+    h.jira.addLead('LO-1', 'a@a.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.x@a.example>' });
+    h.jira.addLead('LO-2', 'b@b.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.sent@b.example>' });
+    h.db
+      .insert(sendLog)
+      .values({ mailbox: 'sales@acme.example', spaceKey: 'LO', issueKey: 'LO-2', recipient: 'b@b.example', messageId: '<lo.sent@b.example>', kind: 'first', sentAt: T0.toUTC().toISO()!, result: 'sent' })
+      .run();
+    await recoverClaims(h.jira.asClient(), h.cfgs.LO!, h.db, T0, events);
+    expect(events.list.map((e) => [e.type, e.issueKey])).toEqual([['conversation.needs_attention', 'LO-1']]);
   });
 });

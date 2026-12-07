@@ -23,6 +23,7 @@ const space = (patch: Record<string, unknown> = {}) => ({
 const routes = (autoMode: boolean, spacePatch: Record<string, unknown> = {}, onPut?: (c: Call) => unknown) => ({
   'GET /api/spaces/HCASA/config': config(autoMode),
   'GET /api/spaces': space(spacePatch),
+  'GET /api/webhooks': { webhooks: [], eventTypes: [] },
   'GET /api/settings': { machine: { id: 'm', name: 'PC-di-prova' }, jira: null, ai: { provider: 'claude' }, mailboxes: [] },
   'PUT /api/spaces/HCASA/config': (c: Call) => onPut?.(c) ?? config((c.body as { autoMode: boolean }).autoMode),
 });

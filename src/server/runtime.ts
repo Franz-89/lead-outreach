@@ -11,6 +11,8 @@ import { createDraftSource, type ImapFor } from './conversations/drafts.js';
 import { INBOX_INTERVAL_MS, InboxLoop, type InboxImap, type InboxMailbox } from './conversations/inbox-loop.js';
 import { readOptOut } from './conversations/keywords.js';
 import type { Db } from './db/index.js';
+import { EventBus, pruneEvents } from './events/bus.js';
+import { WebhookDispatcher, type WebhookTimer } from './events/webhooks.js';
 import { systemResolver, type DnsResolver } from './health/dns-checks.js';
 import { HealthLoop, type Scheduler } from './health/loop.js';
 import { HealthService } from './health/service.js';
@@ -28,6 +30,8 @@ import { TemplateStore } from './templates/store.js';
 export const SEND_INTERVAL_MS = 30 * 1000;
 /** Leads are read from Jira into the local cache this often (spec 11). */
 export const SYNC_INTERVAL_MS = 30 * 60 * 1000;
+/** Events older than 30 days are deleted at startup and then this often. */
+export const EVENT_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 const realScheduler: Scheduler = {
   setInterval: (fn, ms) => setInterval(fn, ms),
@@ -49,6 +53,9 @@ export interface RuntimeOptions {
   makeAi?: (provider: AiProvider) => AiLike;
   checkAi?: typeof realCheckAi;
   leaseOptions?: LeaseOptions;
+  /** HTTP client and timer of the outgoing webhooks (tests inject fakes: no real request, no real wait). */
+  webhookFetch?: typeof fetch;
+  webhookTimer?: WebhookTimer;
   onError?: (err: unknown) => void;
   onWarn?: (message: string) => void;
 }
@@ -82,6 +89,8 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
  */
 export class Runtime implements SpaceControl {
   readonly health: HealthService;
+  readonly events: EventBus;
+  readonly webhooks: WebhookDispatcher;
   readonly jobs: JobRunner;
   readonly ai: AiLike;
 
@@ -105,11 +114,22 @@ export class Runtime implements SpaceControl {
     this.scheduler = opts.scheduler ?? realScheduler;
     this.smtp = opts.smtp ?? new SmtpSender();
     const resolver = opts.resolver ?? systemResolver;
+    this.events = new EventBus(opts.db, { now: () => this.now().toJSDate() });
+    this.webhooks = new WebhookDispatcher({
+      db: opts.db,
+      webhooks: () => opts.settings.load().webhooks ?? [],
+      secrets: opts.secrets,
+      now: () => this.now().toJSDate(),
+      ...(opts.webhookFetch ? { fetch: opts.webhookFetch } : {}),
+      ...(opts.webhookTimer ? { timer: opts.webhookTimer } : {}),
+    });
+    this.events.subscribe((e) => this.webhooks.dispatch(e));
     this.health = new HealthService(
       opts.db,
       resolver,
       () => this.now().toJSDate(),
       createSmtpVerifier(() => opts.settings.load().mailboxes, (a) => this.password(a), this.smtp),
+      this.events,
     );
     this.healthLoop = new HealthLoop(this.health, () => opts.settings.load().mailboxes, {
       scheduler: this.scheduler,
@@ -226,8 +246,18 @@ export class Runtime implements SpaceControl {
       ai: this.ai,
       imapFor: (address) => this.services?.imapFor(address),
       runtime: this,
+      events: this.events,
+      webhooks: this.webhooks,
       now: () => this.now().toJSDate(),
     };
+  }
+
+  private pruneEvents(): void {
+    try {
+      pruneEvents(this.opts.db, this.now().toJSDate());
+    } catch (err) {
+      this.error(err);
+    }
   }
 
   private async testMailbox(mailbox: MailboxLocal, password: string): Promise<MailboxTestResult> {
@@ -249,8 +279,13 @@ export class Runtime implements SpaceControl {
     if (!this.stopped) return;
     this.stopped = false;
     this.jobs.start();
+    this.webhooks.start();
+    this.pruneEvents();
     this.healthLoop.start();
     this.timers.push(
+      this.scheduler.setInterval(() => {
+        if (!this.stopped) this.pruneEvents();
+      }, EVENT_PRUNE_INTERVAL_MS),
       this.scheduler.setInterval(this.tickOf('renew', () => this.renewAll()), RENEW_INTERVAL_MS),
       this.scheduler.setInterval(this.tickOf('inbox', () => this.inboxTick()), INBOX_INTERVAL_MS),
       this.scheduler.setInterval(this.tickOf('sync', () => this.syncAll()), SYNC_INTERVAL_MS),
@@ -264,6 +299,7 @@ export class Runtime implements SpaceControl {
     for (const t of this.timers.splice(0)) this.scheduler.clearInterval(t);
     for (const entry of this.entries.values()) this.stopSending(entry);
     this.healthLoop.stop();
+    this.webhooks.stop();
     await this.jobs.stop();
     await this.drain();
   }
@@ -409,6 +445,7 @@ ${token}` : '';
       drafts: createDraftSource({ db: this.opts.db, client, imapFor }),
       languageReady: makeLanguageGate({ jobs: this.jobs, store, client, now: () => this.now().toJSDate() }),
       optOutLine: (spaceKey, lang) => readOptOut(client, spaceKey, lang),
+      events: this.events,
     });
     return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined };
   }
@@ -426,6 +463,7 @@ ${token}` : '';
       requeue: () => this.requeueAll(),
       onBounce: (mailbox) => this.healthLoop.onSendOrBounce(mailbox),
       onError: (err) => this.error(err),
+      events: this.events,
     });
   }
 
@@ -540,7 +578,7 @@ ${token}` : '';
     // A lease flap must not flag a send still in flight as "not confirmed".
     await entry.sending?.catch(() => undefined);
     try {
-      const touched = await recoverClaims(client, cfg(), this.opts.db, this.now());
+      const touched = await recoverClaims(client, cfg(), this.opts.db, this.now(), this.events);
       if (touched.length > 0) this.warn(`${key}: ${touched.length} interrupted send(s) need a look: ${touched.join(', ')}`);
     } catch (err) {
       this.warn(`${key}: recovery of interrupted sends failed: ${message(err)}`);

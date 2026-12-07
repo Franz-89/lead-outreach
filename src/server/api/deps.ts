@@ -6,6 +6,8 @@ import type { Machine } from '../config/machine.js';
 import type { SecretStore } from '../config/secrets.js';
 import type { ImapFor } from '../conversations/drafts.js';
 import type { Db } from '../db/index.js';
+import type { EventSink } from '../events/bus.js';
+import type { WebhookDispatcher } from '../events/webhooks.js';
 import type { HealthService } from '../health/service.js';
 import type { JiraClient } from '../jira/client.js';
 import type { LeaseInfo } from '../scheduler/lease.js';
@@ -79,6 +81,10 @@ export interface ApiDeps {
   ai: AiLike;
   imapFor?: ImapFor;
   runtime: SpaceControl;
+  /** Receives the events of transitions the API causes (e.g. a discarded draft); absent = nobody listens. */
+  events?: EventSink;
+  /** Sends the test event of a webhook ("Invia prova"). Absent: the test button answers 409. */
+  webhooks?: Pick<WebhookDispatcher, 'sendTest'>;
   now?: () => Date;
   /** True only in mock mode: the UI shows a ribbon so nobody mistakes the fake data for real ones. */
   mock?: boolean;

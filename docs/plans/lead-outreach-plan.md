@@ -673,16 +673,16 @@ Spec §13-bis.
     - è disattivato di default.
   - Gli eventi più vecchi di 30 giorni vengono cancellati.
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - `draft.created` arriva al server finto con una firma verificabile con il segreto;
   - il corpo non contiene il testo della bozza;
   - con il server che risponde 500 si fanno 3 tentativi, poi lo stato è `failed`;
   - un webhook disattivato non viene chiamato;
   - `get_updates(since)` restituisce solo gli eventi successivi
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: event bus and signed outgoing webhooks`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: event bus and signed outgoing webhooks`
 
 ### Task 8.4: Server MCP per IA desktop
 

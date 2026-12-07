@@ -55,6 +55,17 @@ export interface SpaceInfo {
   error?: string;
 }
 
+/** An outgoing webhook as the API shows it: the secret is never sent, only whether one is stored. */
+export interface WebhookView {
+  id: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  hasSecret: boolean;
+  /** The last delivery failed after the retries; null when it worked or nothing was sent yet. */
+  failure: { error: string; at: string } | null;
+}
+
 export interface Badges {
   daApprovare: number;
   richiedeAttenzione: number;
@@ -219,6 +230,13 @@ export const api = {
 
   settings: () => call<LocalSettingsView>('GET', '/api/settings'),
   setAi: (provider: 'claude' | 'codex') => call<{ ai: { provider: string } }>('PUT', '/api/settings/ai', { provider }),
+
+  webhooks: () => call<{ webhooks: WebhookView[]; eventTypes: string[] }>('GET', '/api/webhooks'),
+  addWebhook: (b: { url: string; secret: string; events: string[]; enabled?: boolean }) => call<{ webhook: WebhookView }>('POST', '/api/webhooks', b),
+  saveWebhook: (id: string, patch: { url?: string; secret?: string; events?: string[]; enabled?: boolean }) =>
+    call<{ webhook: WebhookView }>('PUT', `/api/webhooks/${enc(id)}`, patch),
+  deleteWebhook: (id: string) => call<{ ok: true }>('DELETE', `/api/webhooks/${enc(id)}`),
+  testWebhook: (id: string) => call<{ ok: boolean; status?: number; error?: string }>('POST', `/api/webhooks/${enc(id)}/test`),
 
   setup: {
     jiraTest: (b: { baseUrl: string; email: string; token: string }) =>

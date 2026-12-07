@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { healthChecks } from '../db/schema.js';
 import type { MailboxLocal } from '../config/local-settings.js';
+import { mailboxWasBlocked, type EventSink } from '../events/bus.js';
 import type { SmtpVerdict } from '../mail/smtp.js';
 import { bounceRate, type BounceStats } from './bounce-rate.js';
 import { checkDnsbl, DEFAULT_LISTS, listsWithSpamhaus } from './dnsbl.js';
@@ -33,7 +34,22 @@ export class HealthService {
     private readonly resolver: DnsResolver,
     private readonly now: () => Date,
     private readonly verifySmtp: VerifySmtp,
+    /** Receives `mailbox.blocked` / `mailbox.unblocked` when the blocked state changes; absent = nobody listens. */
+    private readonly events?: EventSink,
   ) {}
+
+  /** Last blocked state seen per mailbox; the first time, the last event stored is the baseline (restart safe). */
+  private readonly blockedSeen = new Map<string, boolean>();
+
+  /** Emits an event when the mailbox changed between blocked and allowed since the last look. */
+  private observe(mailbox: string): void {
+    if (!this.events) return;
+    const { blocked, light } = this.status(mailbox);
+    const before = this.blockedSeen.get(mailbox) ?? mailboxWasBlocked(this.db, mailbox);
+    this.blockedSeen.set(mailbox, blocked);
+    if (blocked === before) return;
+    this.events.emit({ type: blocked ? 'mailbox.blocked' : 'mailbox.unblocked', data: { mailbox, status: light } });
+  }
 
   private store(mailbox: string, domain: string, check: string, status: Row['status'], detail: string): void {
     this.db
@@ -73,6 +89,7 @@ export class HealthService {
     };
     const all: Check[] = [...dns, smtpCheck, ...bl];
     for (const c of all) this.store(mailbox.address, domain, c.check, c.status, c.detail);
+    this.observe(mailbox.address);
     return all;
   }
 
@@ -84,6 +101,7 @@ export class HealthService {
     const level = bounceVerdict(stats).level;
     const status = level === 'pause' ? 'fail' : level === 'warn' ? 'warn' : 'ok';
     this.store(mailbox, domainOf(mailbox), BOUNCE, status, detail);
+    this.observe(mailbox);
     return stats;
   }
 
@@ -147,5 +165,6 @@ export class HealthService {
   unblock(mailbox: string): void {
     const { bounced7d } = bounceRate(this.db, mailbox, this.now());
     this.store(mailbox, domainOf(mailbox), UNBLOCK, 'ok', JSON.stringify({ bounced7d }));
+    this.observe(mailbox);
   }
 }

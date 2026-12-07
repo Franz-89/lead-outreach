@@ -57,4 +57,26 @@ describe('mock app', () => {
     expect((await get('/api/spaces/HCASA/queue')).items.some((i: { issueKey: string; kind: string }) => i.issueKey === 'HCASA-2' && i.kind === 'reply')).toBe(true);
     await app.close();
   });
+
+  it('the webhook test button works in mock mode without any real request', async () => {
+    const realFetch = globalThis.fetch;
+    let real = 0;
+    globalThis.fetch = (async () => {
+      real++;
+      throw new Error('real network in mock mode');
+    }) as typeof fetch;
+    try {
+      mock ??= await createMockApp();
+      const app = await buildApp(mock.deps);
+      const created = await app.inject({ method: 'POST', url: '/api/webhooks', payload: { url: 'https://hooks.example.test/in', secret: 'mock-secret-0451', events: ['draft.created'] } });
+      expect(created.statusCode).toBe(201);
+      const id = created.json().webhook.id as string;
+      const test = await app.inject({ method: 'POST', url: `/api/webhooks/${id}/test` });
+      expect(test.json()).toEqual({ ok: true, status: 200 });
+      expect(real).toBe(0);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });
+

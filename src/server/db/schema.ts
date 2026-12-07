@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 /** Timestamps are ISO-8601 UTC strings. */
 
@@ -100,4 +100,27 @@ export const mailboxState = sqliteTable('mailbox_state', {
 export const inboundRetry = sqliteTable('inbound_retry', {
   messageId: text('message_id').primaryKey(),
   firstFailedAt: text('first_failed_at').notNull(),
+});
+
+/** App events (spec 13-bis): feed of `get_updates` and of the outgoing webhooks. `data` is JSON text with no email content. */
+export const events = sqliteTable(
+  'events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    type: text('type').notNull(),
+    spaceKey: text('space_key'),
+    issueKey: text('issue_key'),
+    at: text('at').notNull(),
+    data: text('data', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+  },
+  (t) => [index('events_at_idx').on(t.at)],
+);
+
+/** Outcome of the latest delivery of each outgoing webhook; the row exists only after a delivery was tried. */
+export const webhookStatus = sqliteTable('webhook_status', {
+  webhookId: text('webhook_id').primaryKey(),
+  state: text('state', { enum: ['ok', 'failed'] }).notNull(),
+  /** Short reason of the last failure (never the URL or any secret). */
+  lastError: text('last_error'),
+  at: text('at').notNull(),
 });

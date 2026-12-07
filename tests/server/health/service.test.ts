@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MailboxLocal } from '../../../src/server/config/local-settings.js';
 import { openDb } from '../../../src/server/db/index.js';
 import { inboundLog, sendLog } from '../../../src/server/db/schema.js';
+import { EventBus, listEventsSince, type AppEvent } from '../../../src/server/events/bus.js';
 import { bounceRate } from '../../../src/server/health/bounce-rate.js';
 import { HealthLoop } from '../../../src/server/health/loop.js';
 import { HealthService, type VerifySmtp } from '../../../src/server/health/service.js';
@@ -261,5 +262,56 @@ describe('HealthLoop', () => {
     addBounce(db, 3);
     loop.onSendOrBounce(MB);
     expect(svc.mailboxBlocked(MB)).toBe(true);
+  });
+});
+
+describe('HealthService events', () => {
+  const recorder = () => {
+    const list: AppEvent[] = [];
+    return { list, emit: (e: AppEvent) => void list.push(e) };
+  };
+  const make = (zone = good, events = recorder()) => {
+    const db = openDb(':memory:');
+    const svc = new HealthService(db, fakeResolver(zone), () => NOW, okSmtp, events);
+    return { db, svc, events };
+  };
+  const types = (e: { list: AppEvent[] }) => e.list.map((x) => x.type);
+
+  it('a clean mailbox emits nothing; a failing check emits mailbox.blocked once; the same failure again emits nothing', async () => {
+    const clean = make();
+    await clean.svc.runDnsChecks(mailbox);
+    expect(clean.events.list).toEqual([]);
+
+    const { svc, events } = make(withoutSpf);
+    await svc.runDnsChecks(mailbox);
+    await svc.runDnsChecks(mailbox);
+    expect(events.list).toEqual([{ type: 'mailbox.blocked', data: { mailbox: MB, status: 'red' } }]);
+  });
+
+  it('a manual unblock emits mailbox.unblocked; a later failing check blocks again', async () => {
+    const { svc, events } = make(withoutSpf);
+    await svc.runDnsChecks(mailbox);
+    svc.unblock(MB);
+    expect(types(events)).toEqual(['mailbox.blocked', 'mailbox.unblocked']);
+    await svc.runDnsChecks(mailbox);
+    expect(types(events)).toEqual(['mailbox.blocked', 'mailbox.unblocked', 'mailbox.blocked']);
+  });
+
+  it('a bounce pause (3% over a 20+ send sample) emits mailbox.blocked', () => {
+    const { db, svc, events } = make();
+    addSent(db, 100);
+    addBounce(db, 3);
+    svc.recomputeBounce(MB);
+    expect(types(events)).toEqual(['mailbox.blocked']);
+  });
+
+  it('after a restart the last stored event is the baseline: no second mailbox.blocked', async () => {
+    const db = openDb(':memory:');
+    const bus = new EventBus(db, { now: () => NOW });
+    await new HealthService(db, fakeResolver(withoutSpf), () => NOW, okSmtp, bus).runDnsChecks(mailbox);
+    const again = recorder();
+    await new HealthService(db, fakeResolver(withoutSpf), () => NOW, okSmtp, again).runDnsChecks(mailbox);
+    expect(listEventsSince(db, '2000-01-01T00:00:00.000Z').map((e) => e.type)).toEqual(['mailbox.blocked']);
+    expect(again.list).toEqual([]);
   });
 });

@@ -9,6 +9,8 @@ import { LocalSettingsSchema, type LocalSettings } from '../config/local-setting
 import type { Machine } from '../config/machine.js';
 import { MemorySecretStore } from '../config/secrets.js';
 import { openDb } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { WebhookDispatcher } from '../events/webhooks.js';
 import type { DnsResolver } from '../health/dns-checks.js';
 import { HealthService } from '../health/service.js';
 import { JiraClient } from '../jira/client.js';
@@ -78,7 +80,16 @@ export async function createMockApp(): Promise<MockApp> {
   const gen = createTemplateGen({ ai, store: new TemplateStore(client), client });
   const jobs = new JobRunner(db, gen.handlers);
   jobs.start();
-  const health = new HealthService(db, emptyResolver, () => new Date(), async () => 'ok');
+  // Real event bus and dispatcher, but the HTTP client is a fake that answers 200: mock mode never sends a real request.
+  const events = new EventBus(db);
+  const webhooks = new WebhookDispatcher({
+    db,
+    webhooks: () => current.webhooks ?? [],
+    secrets,
+    fetch: (async () => new Response(null, { status: 200 })) as typeof fetch,
+  });
+  events.subscribe((e) => webhooks.dispatch(e));
+  const health = new HealthService(db, emptyResolver, () => new Date(), async () => 'ok', events);
   const control = new MockControl(client, machine, settings, db);
 
   // The lease of the space this PC holds is renewed like the real runtime does, so the demo stays stable.
@@ -102,6 +113,8 @@ export async function createMockApp(): Promise<MockApp> {
     jobs,
     ai,
     runtime: control,
+    events,
+    webhooks,
     now: () => new Date(),
     mock: true,
   };
@@ -111,6 +124,7 @@ export async function createMockApp(): Promise<MockApp> {
     dir,
     async stop() {
       clearInterval(renew);
+      webhooks.stop();
       await jobs.stop();
       db.$client.close();
       try {

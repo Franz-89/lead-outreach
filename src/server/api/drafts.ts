@@ -14,6 +14,7 @@ import { detectReplyLanguage } from '../conversations/reply-language.js';
 import { queue } from '../db/schema.js';
 import { readActivityWithText } from '../jira/activity.js';
 import { JiraError } from '../jira/client.js';
+import { emitLeadTransition } from '../events/bus.js';
 import { setLeadStatus } from '../jira/leads.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
 import { issueKeyParams, parse, spaceOfIssue } from './errors.js';
@@ -116,6 +117,7 @@ export const draftRoutes =
       if (status === 'da approvare') {
         next = 'richiede attenzione';
         await setLeadStatus(client, cfg, issueKey, next, {}, deps.db);
+        emitLeadTransition(deps.events, { spaceKey: cfg.spaceKey, issueKey, from: status, to: next });
       }
       return { ok: true, status: next };
     });

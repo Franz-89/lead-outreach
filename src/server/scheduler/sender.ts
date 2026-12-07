@@ -10,6 +10,7 @@ import { logActivity, readActivity } from '../jira/activity.js';
 import type { JiraClient } from '../jira/client.js';
 import { parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { readExclusions as readExclusionsDefault, type Exclusion } from '../jira/space-config.js';
+import { emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { composeEmail } from '../mail/compose.js';
 import type { ImapMailbox } from '../mail/imap.js';
@@ -76,6 +77,8 @@ export interface SendLoopDeps {
   optOutLine?: (spaceKey: string, language: string) => Promise<string | null>;
   rng?: () => number;
   sender?: (cfg: SpaceConfig, mailbox: MailboxLocal) => Sender;
+  /** Receives `conversation.needs_attention` when a lead is flagged; absent = nobody listens. */
+  events?: EventSink;
 }
 
 export interface TickResult {
@@ -586,6 +589,7 @@ export class SendLoop {
   ): Promise<void> {
     try {
       await setLeadStatus(this.deps.client, cfg, lead.issueKey, 'richiede attenzione', {}, this.deps.db);
+      emitLeadTransition(this.deps.events, { spaceKey: cfg.spaceKey, issueKey: lead.issueKey, from: lead.status, to: 'richiede attenzione' });
     } catch (err) {
       result.warnings.push(`${lead.issueKey}: could not set "richiede attenzione": ${message(err)}`);
     }
@@ -609,7 +613,13 @@ export class SendLoop {
  * go to `richiede attenzione`, to be checked in the Sent folder. When the local send_log shows the claimed
  * message as `sent`, the lead is finalized instead. Returns the issue keys touched.
  */
-export async function recoverClaims(client: JiraClient, cfg: SpaceConfig, db?: Db, now: DateTime = DateTime.utc()): Promise<string[]> {
+export async function recoverClaims(
+  client: JiraClient,
+  cfg: SpaceConfig,
+  db?: Db,
+  now: DateTime = DateTime.utc(),
+  events?: EventSink,
+): Promise<string[]> {
   const map = cfg.fieldMap;
   const fieldNumber = /^customfield_(\d+)$/.exec(map.outreachStatus)?.[1];
   const jql =
@@ -632,6 +642,7 @@ export async function recoverClaims(client: JiraClient, cfg: SpaceConfig, db?: D
       continue;
     }
     await setLeadStatus(client, cfg, key, 'richiede attenzione', {}, db);
+    emitLeadTransition(events, { spaceKey: cfg.spaceKey, issueKey: key, from: 'invio in corso', to: 'richiede attenzione' });
     await logActivity(client, key, {
       direction: 'out',
       at: iso(now),

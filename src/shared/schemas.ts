@@ -94,3 +94,16 @@ export const templateSchema = z.object({
   disabled: z.boolean().optional(),
 });
 export type Template = z.infer<typeof templateSchema>;
+
+// ------------------------------------------------------------------ events and webhooks (spec 13-bis)
+
+export const EVENT_TYPES = [
+  'draft.created',
+  'conversation.needs_attention',
+  'conversation.concluded',
+  'lead.unsubscribed',
+  'lead.bounced',
+  'mailbox.blocked',
+  'mailbox.unblocked',
+] as const;
+export type EventType = (typeof EVENT_TYPES)[number];

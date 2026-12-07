@@ -4,8 +4,9 @@ import type { ZodType } from 'zod';
 import type { LocalSettings } from '../../src/server/config/local-settings.js';
 import { MemorySecretStore } from '../../src/server/config/secrets.js';
 import { openDb } from '../../src/server/db/index.js';
+import { events } from '../../src/server/db/schema.js';
 import { JiraClient } from '../../src/server/jira/client.js';
-import { Runtime, SEND_INTERVAL_MS, SYNC_INTERVAL_MS, type RuntimeOptions } from '../../src/server/runtime.js';
+import { EVENT_PRUNE_INTERVAL_MS, Runtime, SEND_INTERVAL_MS, SYNC_INTERVAL_MS, type RuntimeOptions } from '../../src/server/runtime.js';
 import { RENEW_INTERVAL_MS } from '../../src/server/scheduler/lease.js';
 import { INBOX_INTERVAL_MS } from '../../src/server/conversations/inbox-loop.js';
 import { DNS_INTERVAL_MS, type Scheduler } from '../../src/server/health/loop.js';
@@ -144,7 +145,7 @@ describe('Runtime', () => {
     const order = r.log.filter((e) => e === 'imap.connect' || e === `timer:${SEND_INTERVAL_MS}`);
     expect(order).toEqual(['imap.connect', `timer:${SEND_INTERVAL_MS}`]);
     expect(r.scheduler.active().map((h) => h.ms).sort((a, b) => a - b)).toEqual(
-      [SEND_INTERVAL_MS, RENEW_INTERVAL_MS, INBOX_INTERVAL_MS, SYNC_INTERVAL_MS, DNS_INTERVAL_MS].sort((a, b) => a - b),
+      [SEND_INTERVAL_MS, RENEW_INTERVAL_MS, INBOX_INTERVAL_MS, SYNC_INTERVAL_MS, DNS_INTERVAL_MS, EVENT_PRUNE_INTERVAL_MS].sort((a, b) => a - b),
     );
     expect(r.warnings.some((w) => w.includes(key))).toBe(true);
     await r.runtime.stop();
@@ -451,5 +452,36 @@ describe('Runtime lease changes', () => {
     expect(second.settings.current.handedOverSpaces).toEqual([]);
     expect(second.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
     await second.runtime.stop();
+  });
+});
+
+describe('Runtime events', () => {
+  it('recovering an interrupted send emits conversation.needs_attention', async () => {
+    const db = openDb(':memory:');
+    const r = rig({ extra: { db } });
+    const key = stuckLead(r.fake);
+    await r.runtime.start();
+    await r.runtime.idle();
+    const rows = db.select().from(events).all().filter((e) => e.issueKey !== null);
+    expect(rows.map((e) => [e.type, e.issueKey, e.spaceKey])).toEqual([['conversation.needs_attention', key, 'LO']]);
+    await r.runtime.stop();
+  });
+
+  it('deletes events older than 30 days at startup and once a day, and stop() clears that timer', async () => {
+    const db = openDb(':memory:');
+    const old = (issueKey: string, at: string) => db.insert(events).values({ type: 'draft.created', issueKey, at, data: {} }).run();
+    old('LO-OLD', '2020-01-01T00:00:00.000Z');
+    const r = rig({ extra: { db } });
+    await r.runtime.start();
+    await r.runtime.idle();
+    expect(db.select().from(events).all().filter((e) => e.issueKey?.startsWith('LO-OLD'))).toEqual([]);
+
+    old('LO-OLD2', '2020-01-02T00:00:00.000Z');
+    // The DNS checks use the same 24 h period: fire every timer of that period.
+    for (const h of r.scheduler.active(EVENT_PRUNE_INTERVAL_MS)) h.fn();
+    expect(db.select().from(events).all().filter((e) => e.issueKey?.startsWith('LO-OLD'))).toEqual([]);
+
+    await r.runtime.stop();
+    expect(r.scheduler.active(EVENT_PRUNE_INTERVAL_MS)).toEqual([]);
   });
 });
