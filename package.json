@@ -22,6 +22,7 @@
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
+    "nodemailer": "^10.6.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
@@ -30,6 +31,7 @@
     "@eslint/js": "^10.0.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
@@ -37,6 +39,7 @@
     "cross-env": "^10.1.0",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.16.0",
+    "imapflow": "^2.12.2",
     "msw": "^3.0.9",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

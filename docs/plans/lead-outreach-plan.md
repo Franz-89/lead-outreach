@@ -247,15 +247,15 @@
   - `SmtpSender.send(mailbox: MailboxLocal, password: string, raw: Buffer, envelope): Promise<void>`
 - La copia in Inviati la fa il Task 3.2 (`appendToSent`).
 
-- [ ] **Passo 1:** test unitari:
+- [x] **Passo 1:** test unitari:
   - `newMessageId('hermescasa.example')` rispetta la regex `^<lo\.[a-z2-7]{26}@hermescasa\.example>$`;
   - `composeEmail` con `inReplyTo` produce le intestazioni `In-Reply-To` e `References`;
   - l'intestazione `List-Unsubscribe` è presente;
   - esiste un solo destinatario
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare. Aggiungere `docker-compose.test.yml` con `greenmail/standalone` (porte 3025 SMTP e 3143 IMAP, utenti `test@example.com`)
-- [ ] **Passo 4:** test unitari → PASSANO. Con `docker compose -f docker-compose.test.yml up -d` e poi `npm run test:integration`, l'invio a GreenMail arriva nella INBOX del destinatario. I test di integrazione vengono saltati se GreenMail non risponde
-- [ ] **Passo 5:** commit `feat: compose and send email with tracked message ids`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare. Aggiungere `docker-compose.test.yml` con `greenmail/standalone` (porte 3025 SMTP e 3143 IMAP, utenti `test@example.com`)
+- [x] **Passo 4:** test unitari → PASSANO. Con `docker compose -f docker-compose.test.yml up -d` e poi `npm run test:integration`, l'invio a GreenMail arriva nella INBOX del destinatario. I test di integrazione vengono saltati se GreenMail non risponde
+- [x] **Passo 5:** commit `feat: compose and send email with tracked message ids`
 
 ### Task 3.2: Lettura IMAP e classificazione deterministica
 
