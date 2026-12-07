@@ -326,16 +326,16 @@
   - `canSendNow(state: { sentToday: number; sentLastHour: number; lastSentAt?: DateTime; requiredGapSec: number }, allowance, hourlyCap, now): boolean`
   - `randomGapSec(range: [number, number], rng = Math.random): number`
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - giorno 0 → 5; giorno 7 → 8; giorno 28 → 20; giorno 200 → 20;
   - `dailyCap: 50` → 40 (tetto rigido);
   - `ionosHourlyCap` al giorno 10 → 100;
   - `canSendNow` è falso se `lastSentAt` è più recente di `requiredGapSec`;
   - `randomGapSec` con `rng` a 0 e a 0.999 resta in [90, 420]
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: sending limits and warm-up ramp`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: sending limits and warm-up ramp`
 
 ### Task 4.3: Incarico di invio (contratto a tempo)
 
