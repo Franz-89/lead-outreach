@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setupServer } from 'msw/node';
 import { DateTime } from 'luxon';
 import { JiraClient } from '../../../src/server/jira/client.js';
@@ -98,9 +98,13 @@ describe('LeaseManager', () => {
   });
 
   it('treats an invalid lease value as expired', async () => {
-    fake.find('LO-1')!.properties.set('lead-outreach.lease', { nonsense: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fake.find('LO-1')!.properties.set('lead-outreach.lease', { nonsense: 'secret-marker' });
     expect(await mgr(A).holder()).toBeNull();
     expect(await mgr(A).tryAcquire(T0)).toBe(true);
+    expect(warn).toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-marker');
+    warn.mockRestore();
   });
 
   it('does nothing when the config issue does not exist', async () => {
@@ -135,10 +139,32 @@ describe('LeaseManager', () => {
     expect(await mgr(B).tryAcquire(T0)).toBe(true);
   });
 
-  it('hands over when the lease is expired', async () => {
-    writeLease(B, T0.minus({ minutes: 1 }));
-    expect(await mgr(A).handOver('machine-a', 'PC-A')).toBe(true);
+  it('non-holder cannot hand over within 15 minutes of expiry', async () => {
+    writeLease(B, T0);
+    expect(await mgr(A, T0.plus({ minutes: 1 })).handOver('machine-a', 'PC-A')).toBe(false);
+    expect((await mgr(A).holder())?.machineId).toBe('machine-b');
+  });
+
+  it('non-holder can hand over 16 minutes after expiry', async () => {
+    writeLease(B, T0);
+    expect(await mgr(A, T0.plus({ minutes: 16 })).handOver('machine-a', 'PC-A')).toBe(true);
     expect((await mgr(A).holder())?.machineId).toBe('machine-a');
+  });
+
+  it('hands over when there is no lease', async () => {
+    expect(await mgr(A).handOver('machine-b', 'PC-B')).toBe(true);
+    expect((await mgr(A).holder())?.machineId).toBe('machine-b');
+  });
+
+  it('renew returns false when overwritten between write and re-read', async () => {
+    await mgr(A).tryAcquire(T0);
+    const original = client.setProperty.bind(client);
+    const spy = vi.spyOn(client, 'setProperty').mockImplementation(async (k, p, v) => {
+      await original(k, p, v);
+      writeLease(B, T0.plus({ minutes: 20 }));
+    });
+    expect(await mgr(A).renew(T0.plus({ minutes: 3 }))).toBe(false);
+    spy.mockRestore();
   });
 
   it('releases only when ours', async () => {

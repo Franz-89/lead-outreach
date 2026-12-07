@@ -70,10 +70,11 @@ export class LeaseManager {
     const current = await this.read(issueKey);
     if (current?.machineId !== this.machine.id) return false;
     await this.write(issueKey, this.machine, now, current.acquiredAt);
-    return true;
+    const confirmed = await this.read(issueKey);
+    return confirmed?.machineId === this.machine.id;
   }
 
-  /** Writes the lease for another machine; allowed only for the current holder or when expired. */
+  /** Writes the lease for another machine; allowed for the current holder, or for others once the lease is absent or expired 15+ minutes. */
   async handOver(toMachineId: string, toMachineName = ''): Promise<boolean> {
     const issueKey = await findConfigIssue(this.client, this.spaceKey);
     if (!issueKey) return false;
@@ -81,8 +82,8 @@ export class LeaseManager {
     const current = await this.read(issueKey);
     if (current) {
       const ours = current.machineId === this.machine.id;
-      const expired = now.toMillis() >= DateTime.fromISO(current.expiresAt).toMillis();
-      if (!ours && !expired) return false;
+      const takeableAt = DateTime.fromISO(current.expiresAt).toMillis() + TAKEOVER_GRACE_MS;
+      if (!ours && now.toMillis() < takeableAt) return false;
     }
     await this.write(issueKey, { id: toMachineId, name: toMachineName }, now);
     return true;
