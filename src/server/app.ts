@@ -16,7 +16,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Task 8.4 adds its `onRequest` hooks (Host/Origin check, MCP token) here, before the routes are registered,
   // so they apply to the whole API.
 
-  app.get('/api/health', async () => ({ ok: true, version: pkg.version }));
+  app.get('/api/health', async () => ({ ok: true, version: pkg.version, mock: deps.mock === true }));
   await registerApi(app, deps);
 
   return app;

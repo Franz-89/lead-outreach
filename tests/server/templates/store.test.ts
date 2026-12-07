@@ -3,7 +3,8 @@ import { setupServer } from 'msw/node';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
 import { TemplateStore } from '../../../src/server/templates/store.js';
-import { newTemplateId, type Template } from '../../../src/server/templates/model.js';
+import { newTemplateId } from '../../../src/server/templates/model.js';
+import { type Template } from '../../../src/shared/schemas.js';
 
 const BASE = 'https://example.atlassian.net';
 const server = setupServer();

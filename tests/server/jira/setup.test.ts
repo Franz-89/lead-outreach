@@ -2,12 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { JiraClient } from '../../../src/server/jira/client.js';
-import {
-  applySpaceSetup,
-  mergeManagedFields,
-  planSpaceSetup,
-  STATUS_OPTIONS,
-} from '../../../src/server/jira/setup.js';
+import { applySpaceSetup, mergeManagedFields, planSpaceSetup } from '../../../src/server/jira/setup.js';
+import { STATUS_OPTIONS } from '../../../src/shared/schemas.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
 
 const BASE = 'https://example.atlassian.net';

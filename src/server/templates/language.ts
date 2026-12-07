@@ -1,5 +1,5 @@
 import type { Lead } from '../jira/leads.js';
-import type { SpaceConfig } from '../jira/space-config.js';
+import type { SpaceConfig } from '../../shared/schemas.js';
 
 /** ISO 3166 alpha-2 -> language. Multilingual countries (CH, BE, ...) are deliberately absent. */
 const COUNTRY_CODE_LANGUAGE: Record<string, string> = {

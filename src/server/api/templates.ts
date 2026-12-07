@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { generateTemplates } from '../ai/template-gen.js';
-import { TEMPLATE_KINDS, templateSchema } from '../templates/model.js';
+import { TEMPLATE_KINDS, templateSchema } from '../../shared/schemas.js';
 import { TemplateStore } from '../templates/store.js';
 import { withKeyedLock } from '../util/keyed-mutex.js';
 import { HttpError, type ApiDeps } from './deps.js';
@@ -64,6 +64,17 @@ export const templateRoutes =
         ...(body.example !== undefined ? { example: body.example } : {}),
       });
       return reply.code(202).send({ jobId: deps.jobs.enqueue(job) });
+    });
+
+    /** Recent AI jobs of a space (newest first), failed ones included: the page shows why a language is not ready. */
+    app.get('/spaces/:key/jobs', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const mine = deps.jobs
+        .list()
+        .filter((j) => (j.params as { spaceKey?: unknown } | null)?.spaceKey === key)
+        .reverse()
+        .slice(0, 30);
+      return { jobs: mine.map((j) => ({ id: j.id, type: j.type, state: j.state, progress: j.progress, error: j.error, updatedAt: j.updatedAt, params: j.params })) };
     });
 
     app.get('/jobs/:id', async (req) => {

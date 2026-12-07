@@ -3,6 +3,7 @@ import type { ApiDeps } from './deps.js';
 import { conversationRoutes } from './conversations.js';
 import { draftRoutes } from './drafts.js';
 import { installErrorHandler } from './errors.js';
+import { leadRoutes } from './leads.js';
 import { healthRoutes } from './health.js';
 import { queueRoutes } from './queue.js';
 import { settingsRoutes } from './settings.js';
@@ -17,6 +18,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
     setupRoutes,
     spaceRoutes,
     conversationRoutes,
+    leadRoutes,
     draftRoutes,
     queueRoutes,
     templateRoutes,

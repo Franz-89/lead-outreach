@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon';
-import type { SpaceConfig } from '../jira/space-config.js';
+import type { SpaceConfig } from '../../shared/schemas.js';
 import { SCHEDULE_ZONE } from './calendar.js';
 
 type Limits = SpaceConfig['limits'];

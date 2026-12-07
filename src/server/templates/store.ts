@@ -1,7 +1,7 @@
 import type { JiraClient } from '../jira/client.js';
 import { readChunked, writeChunked } from '../jira/chunked-property.js';
 import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.js';
-import { TEMPLATE_KINDS, templateSchema, type Template, type TemplateKind } from './model.js';
+import { TEMPLATE_KINDS, templateSchema, type Template, type TemplateKind } from '../../shared/schemas.js';
 
 /** Worst case 3200 chars of 3-byte UTF-8 (~9.8 KB) per template: 3 per chunk stays under Jira's 32768-byte property limit. */
 const PER_CHUNK = 3;

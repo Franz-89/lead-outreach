@@ -4,10 +4,10 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "noEmit": false,
-    "outDir": "dist/server",
-    "rootDir": "src/server",
+    "outDir": "dist",
+    "rootDir": "src",
     "lib": ["ES2023"],
     "jsx": "preserve"
   },
-  "include": ["src/server"]
+  "include": ["src/server", "src/shared"]
 }

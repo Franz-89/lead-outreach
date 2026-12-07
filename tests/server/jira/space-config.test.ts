@@ -2,15 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { setupServer } from 'msw/node';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { readChunked, writeChunked } from '../../../src/server/jira/chunked-property.js';
-import {
-  addExclusion,
-  findOrCreateConfigIssue,
-  readExclusions,
-  readSpaceConfig,
-  spaceConfigSchema,
-  writeSpaceConfig,
-  type SpaceConfig,
-} from '../../../src/server/jira/space-config.js';
+import { addExclusion, findOrCreateConfigIssue, readExclusions, readSpaceConfig, writeSpaceConfig } from '../../../src/server/jira/space-config.js';
+import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
 
 const BASE = 'https://example.atlassian.net';

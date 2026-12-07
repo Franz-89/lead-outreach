@@ -639,14 +639,14 @@
 - Crea anche `src/shared/schemas.ts`, spostando gli schemi zod condivisi da server e web.
 - Test: `tests/web/*.test.tsx` (vitest + Testing Library) per la logica: selezione multipla delle bozze e conferma all'attivazione della modalità automatica
 
-- [ ] **Passo 1:** invocare `design-taste-frontend` e fissare i token (colori, tipografia, spaziature) in `src/web/styles/tokens.css`
-- [ ] **Passo 2:** test:
+- [x] **Passo 1:** invocare `design-taste-frontend` e fissare i token (colori, tipografia, spaziature) in `src/web/styles/tokens.css`
+- [x] **Passo 2:** test:
   - selezionando 3 bozze e premendo "Approva selezionate" parte una sola chiamata con 3 chiavi;
   - attivare la modalità automatica apre una conferma e senza conferma lo stato non cambia
-- [ ] **Passo 3:** test → FALLISCONO
-- [ ] **Passo 4:** implementare le pagine
-- [ ] **Passo 5:** test → PASSANO. Verifica in Chrome (`npm run dev`) con server e API finti (`MOCK=1`), controllando ogni pagina, i badge e l'approvazione in blocco
-- [ ] **Passo 6:** commit `feat: web interface`
+- [x] **Passo 3:** test → FALLISCONO
+- [x] **Passo 4:** implementare le pagine
+- [x] **Passo 5:** test → PASSANO. Verifica in Chrome (`npm run dev`) con server e API finti (`MOCK=1`), controllando ogni pagina, i badge e l'approvazione in blocco
+- [x] **Passo 6:** commit `feat: web interface`
 
 ### Task 8.3: Webhook in uscita ed eventi
 

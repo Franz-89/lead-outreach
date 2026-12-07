@@ -2,7 +2,7 @@ import { and, eq, inArray, lte } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { Db } from '../db/index.js';
 import { leadsCache, queue } from '../db/schema.js';
-import { STATUS_OPTIONS } from '../jira/setup.js';
+import { STATUS_OPTIONS } from '../../shared/schemas.js';
 import type { Lead, OutreachStatus } from '../jira/leads.js';
 
 /** Lowest number is sent first: replies, then follow-ups, then first contacts. `close` sends nothing. */

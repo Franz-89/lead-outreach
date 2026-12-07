@@ -1,0 +1,74 @@
+/*
+ * Design tokens of Lead Outreach.
+ *
+ * Direction: a quiet desk tool, not a landing page. Warm paper grounds and ink-green as the only brand colour,
+ * a tight type scale for dense lists, status colours that always travel with a word or an icon (never colour
+ * alone), 4px spacing grid, one radius family. No violet anywhere.
+ */
+:root {
+  /* Surfaces */
+  --paper: #f3f1ea;
+  --surface: #fbfaf6;
+  --surface-2: #ebe8dd;
+  --surface-3: #e2ded0;
+  --line: #d8d3c4;
+  --line-strong: #b9b29d;
+
+  /* Ink (contrast on --paper: ink 14.8, ink-2 7.3, ink-3 4.9) */
+  --ink: #1b2320;
+  --ink-2: #44504a;
+  --ink-3: #5f6a64;
+  --ink-inverse: #fbfaf6;
+
+  /* Brand: ink-green */
+  --accent: #0d5c4f;
+  --accent-strong: #094a40;
+  --accent-wash: #dbeae4;
+  --on-accent: #ffffff;
+
+  /* Status */
+  --ok: #26724a;
+  --ok-wash: #dcefe3;
+  --warn: #8f5500;
+  --warn-wash: #f6e6c4;
+  --bad: #a3302a;
+  --bad-wash: #f5dad6;
+  --info: #285889;
+  --info-wash: #dbe7f2;
+  --focus: #1f56c4;
+
+  /* Type */
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Semibold', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'Cascadia Mono', ui-monospace, Consolas, 'Liberation Mono', monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.90625rem;
+  --text-md: 1rem;
+  --text-lg: 1.1875rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
+  --lh-tight: 1.25;
+  --lh-body: 1.5;
+
+  /* Space (4px grid) */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4rem;
+
+  /* Shape */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --shadow-1: 0 1px 0 rgb(27 35 32 / 0.04), 0 1px 2px rgb(27 35 32 / 0.06);
+  --shadow-pop: 0 12px 32px rgb(27 35 32 / 0.18), 0 2px 6px rgb(27 35 32 / 0.1);
+
+  /* Layout */
+  --bar-h: 3.25rem;
+  --content-max: 76rem;
+}

@@ -2,8 +2,8 @@ import { and, eq, notInArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { leadsCache } from '../db/schema.js';
 import type { JiraClient } from './client.js';
-import { STATUS_OPTIONS } from './setup.js';
-import { SPACE_KEY_RE, type SpaceConfig } from './space-config.js';
+import { STATUS_OPTIONS } from '../../shared/schemas.js';
+import { SPACE_KEY_RE, type SpaceConfig } from '../../shared/schemas.js';
 
 export type OutreachStatus = (typeof STATUS_OPTIONS)[number];
 

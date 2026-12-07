@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z, ZodError, type ZodType } from 'zod';
 import { JiraAuthError, JiraError } from '../jira/client.js';
-import { SPACE_KEY_RE } from '../jira/space-config.js';
+import { SPACE_KEY_RE } from '../../shared/schemas.js';
 import { HttpError } from './deps.js';
 
 /** Parses with zod; a failure becomes a 400 through the error handler. */

@@ -4,7 +4,7 @@ import { setupServer } from 'msw/node';
 import { eq } from 'drizzle-orm';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { setLeadStatus, syncLeads } from '../../../src/server/jira/leads.js';
-import { spaceConfigSchema, type SpaceConfig } from '../../../src/server/jira/space-config.js';
+import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
 import { leadsCache } from '../../../src/server/db/schema.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';

@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNotNull } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { sendLog } from '../db/schema.js';
-import type { Template } from './model.js';
+import type { Template } from '../../shared/schemas.js';
 
 export interface Usage {
   templateId: string;

@@ -1,5 +1,5 @@
 import type { Lead } from '../jira/leads.js';
-import type { Template } from './model.js';
+import type { Template } from '../../shared/schemas.js';
 
 export interface Sender {
   name: string;

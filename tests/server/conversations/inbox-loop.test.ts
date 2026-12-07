@@ -10,7 +10,8 @@ import { InboxLoop, type InboxImap, type InboxLoopDeps } from '../../../src/serv
 import { inboundLog, inboundRetry, leadsCache, mailboxState, queue, sendLog } from '../../../src/server/db/schema.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
 import { JiraClient } from '../../../src/server/jira/client.js';
-import { readExclusions, spaceConfigSchema, type SpaceConfig } from '../../../src/server/jira/space-config.js';
+import { readExclusions } from '../../../src/server/jira/space-config.js';
+import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import type { AiLike } from '../../../src/server/ai/template-gen.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
 

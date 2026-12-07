@@ -4,7 +4,7 @@ import { jobs } from '../db/schema.js';
 import type { JiraClient } from '../jira/client.js';
 import { readSpaceConfig } from '../jira/space-config.js';
 import { readKeywords, readOptOut } from '../conversations/keywords.js';
-import { TEMPLATE_KINDS, type TemplateKind } from '../templates/model.js';
+import { TEMPLATE_KINDS, type TemplateKind } from '../../shared/schemas.js';
 import type { TemplateStore } from '../templates/store.js';
 import { keywordsJob, translateTemplates } from './template-gen.js';
 

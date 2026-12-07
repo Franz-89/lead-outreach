@@ -1,5 +1,5 @@
 import type { DateTime } from 'luxon';
-import type { SpaceConfig } from '../jira/space-config.js';
+import type { SpaceConfig } from '../../shared/schemas.js';
 import { addBusinessDays, nextWindowStart } from './calendar.js';
 
 type Windows = SpaceConfig['limits']['windows'];

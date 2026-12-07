@@ -53,7 +53,7 @@ describe('space routes', () => {
     const res = await h.inject('GET', '/api/spaces');
     expect(res.status).toBe(200);
     expect(res.json.spaces).toEqual([
-      { key: 'LO', name: 'Leads', configured: true, company: 'Acme', mailbox: 'sender@example.com', autoMode: false, paused: true, heldByThisPc: true, leaseHolder: { machineName: 'test-pc', expiresAt: '2026-12-07T10:10:00Z' } },
+      { key: 'LO', name: 'Leads', configured: true, company: 'Acme', mailbox: 'sender@example.com', autoMode: false, paused: true, heldByThisPc: true, handedOver: false, leaseHolder: { machineName: 'test-pc', expiresAt: '2026-12-07T10:10:00Z' } },
       { key: 'XX', name: 'Other', configured: false },
     ]);
   });

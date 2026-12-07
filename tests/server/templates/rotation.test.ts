@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { openDb } from '../../../src/server/db/index.js';
 import { sendLog } from '../../../src/server/db/schema.js';
 import { pickTemplate, templateUsage, type Usage } from '../../../src/server/templates/rotation.js';
-import { newTemplateId, type Template } from '../../../src/server/templates/model.js';
+import { newTemplateId } from '../../../src/server/templates/model.js';
+import { type Template } from '../../../src/shared/schemas.js';
 
 const tpl = (id: string, disabled?: boolean): Template => ({
   id, spaceKey: 'LO', language: 'it', kind: 'first', subject: 's', body: 'b', createdAt: '2026-01-01T00:00:00Z', ...(disabled ? { disabled } : {}),

@@ -23,6 +23,7 @@ export const queueRoutes =
       return {
         paused: state.paused,
         heldByThisPc: state.heldByThisPc,
+        handedOver: state.handedOver ?? false,
         items: rows.map((r) => {
           const lead = leads.get(r.issueKey);
           const mailbox = (r.payload as { mailbox?: string } | null)?.mailbox ?? cfg?.mailbox ?? null;

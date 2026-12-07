@@ -1,22 +1,7 @@
 import type { JiraClient } from './client.js';
-import type { FieldMap } from './space-config.js';
+import { STATUS_OPTIONS, type FieldMap } from '../../shared/schemas.js';
 
 const T = 'com.atlassian.jira.plugin.system.customfieldtypes';
-
-export const STATUS_OPTIONS = [
-  'da contattare',
-  'invio in corso',
-  'primo contatto inviato',
-  'follow-up 1',
-  'follow-up 2',
-  'nessuna risposta',
-  'in conversazione',
-  'da approvare',
-  'richiede attenzione',
-  'conclusa',
-  'disiscritto',
-  'rimbalzato',
-] as const;
 
 export type ManagedKey = 'outreachStatus' | 'nextSendAt' | 'language' | 'source' | 'threadIds';
 export type ManagedFieldIds = Record<ManagedKey, string>;

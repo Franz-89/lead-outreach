@@ -17,7 +17,8 @@ import { HealthService } from './health/service.js';
 import { createSmtpVerifier } from './health/smtp-verify.js';
 import { JiraClient } from './jira/client.js';
 import { syncLeads } from './jira/leads.js';
-import { readSpaceConfig, type SpaceConfig } from './jira/space-config.js';
+import { readSpaceConfig } from './jira/space-config.js';
+import { type SpaceConfig } from '../shared/schemas.js';
 import { ImapMailbox } from './mail/imap.js';
 import { SmtpSender } from './mail/smtp.js';
 import { LeaseManager, RENEW_INTERVAL_MS, type LeaseOptions } from './scheduler/lease.js';
@@ -630,7 +631,7 @@ ${token}` : '';
     const lease = await (entry?.lease ?? new LeaseManager(this.requireServices().client, spaceKey, this.opts.machine, this.opts.leaseOptions)).holder();
     const heldByThisPc =
       lease !== null && lease.machineId === this.opts.machine.id && DateTime.fromISO(lease.expiresAt) > this.now();
-    return { lease, heldByThisPc, paused: this.isPaused(spaceKey) };
+    return { lease, heldByThisPc, paused: this.isPaused(spaceKey), handedOver: this.isHandedOver(spaceKey) };
   }
 
   takeLease(spaceKey: string): Promise<{ ok: boolean; state: SpaceState }> {

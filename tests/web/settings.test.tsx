@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Settings } from '../../src/web/routes/Settings';
+import { mockFetch, type Call } from './fetch-mock';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const config = (autoMode: boolean) => ({
+  config: {
+    spaceKey: 'HCASA', company: 'Hermes Casa', mailbox: 'tommaso@hermescasa.example', defaultLanguage: 'it', autoMode,
+    limits: { dailyCap: 20, hardCap: 40, warmup: [5, 8, 12, 16, 20], delaySec: [90, 420], windows: [['09:00', '12:00'], ['14:30', '17:30']], followUpDays: [4, 9] },
+    fieldMap: { email: 'a', outreachStatus: 'b', nextSendAt: 'c', threadIds: 'd', draftState: 'e' },
+    skipRoleAddresses: true, offer: 'Forniture',
+  },
+});
+const space = (patch: Record<string, unknown> = {}) => ({
+  spaces: [{ key: 'HCASA', name: 'Hermes Casa', configured: true, company: 'Hermes Casa', mailbox: 'tommaso@hermescasa.example', autoMode: false, paused: false, heldByThisPc: true, handedOver: false, leaseHolder: { machineName: 'PC-di-prova', expiresAt: '2026-12-07T18:00:00.000Z' }, ...patch }],
+});
+const routes = (autoMode: boolean, spacePatch: Record<string, unknown> = {}, onPut?: (c: Call) => unknown) => ({
+  'GET /api/spaces/HCASA/config': config(autoMode),
+  'GET /api/spaces': space(spacePatch),
+  'GET /api/settings': { machine: { id: 'm', name: 'PC-di-prova' }, jira: null, ai: { provider: 'claude' }, mailboxes: [] },
+  'PUT /api/spaces/HCASA/config': (c: Call) => onPut?.(c) ?? config((c.body as { autoMode: boolean }).autoMode),
+});
+const puts = (calls: Call[]) => calls.filter((c) => c.method === 'PUT' && c.path === '/api/spaces/HCASA/config');
+
+describe('automatic mode', () => {
+  it('turning it ON opens a confirmation that explains it; without confirmation nothing changes', async () => {
+    const { calls } = mockFetch(routes(false));
+    render(<Settings spaceKey="HCASA" />);
+    const toggle = (await screen.findByRole('switch', { name: /Modalità automatica/ })) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+
+    fireEvent.click(toggle);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toMatch(/senza che nessuno le approvi/i);
+    expect(dialog.textContent).toMatch(/richiede_persona|richiede una persona/i);
+    expect(puts(calls)).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(puts(calls)).toHaveLength(0);
+    expect((screen.getByRole('switch', { name: /Modalità automatica/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('confirming sends autoMode true and the switch turns on', async () => {
+    const { calls } = mockFetch(routes(false));
+    render(<Settings spaceKey="HCASA" />);
+    fireEvent.click(await screen.findByRole('switch', { name: /Modalità automatica/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Attiva la modalità automatica' }));
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]!.body).toEqual({ autoMode: true });
+    await waitFor(() => expect((screen.getByRole('switch', { name: /Modalità automatica/ }) as HTMLInputElement).checked).toBe(true));
+  });
+
+  it('turning it OFF needs no confirmation', async () => {
+    const { calls } = mockFetch(routes(true));
+    render(<Settings spaceKey="HCASA" />);
+    fireEvent.click(await screen.findByRole('switch', { name: /Modalità automatica/ }));
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]!.body).toEqual({ autoMode: false });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('lease of the space', () => {
+  it.each([
+    [{}, /Questo PC invia/, 'Rilascia l’incarico'],
+    [{ heldByThisPc: false, leaseHolder: { machineName: 'PC-Ufficio', expiresAt: '2026-12-07T18:00:00.000Z' } }, /PC-Ufficio/, 'Prendi l’incarico'],
+    [{ heldByThisPc: false, leaseHolder: null }, /Nessun PC ha l’incarico/, 'Prendi l’incarico'],
+    [{ heldByThisPc: false, leaseHolder: null, handedOver: true }, /passato da questo PC/i, 'Riprendi l’incarico'],
+  ])('shows the state and the right action (%#)', async (patch, text, action) => {
+    mockFetch(routes(false, patch));
+    render(<Settings spaceKey="HCASA" />);
+    expect((await screen.findByTestId('lease-state')).textContent).toMatch(text);
+    expect(screen.getByRole('button', { name: action })).toBeTruthy();
+  });
+});

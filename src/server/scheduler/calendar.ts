@@ -1,6 +1,6 @@
 import { DateTime } from 'luxon';
 import Holidays from 'date-holidays';
-import type { SpaceConfig } from '../jira/space-config.js';
+import type { SpaceConfig } from '../../shared/schemas.js';
 
 export const SCHEDULE_ZONE = 'Europe/Rome';
 

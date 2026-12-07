@@ -3,12 +3,8 @@ import { DateTime } from 'luxon';
 import { z } from 'zod';
 import { MailboxLocalSchema } from '../config/local-settings.js';
 import { applySpaceSetup, mergeManagedFields, planSpaceSetup } from '../jira/setup.js';
-import {
-  fieldMapSchema,
-  readSpaceConfig,
-  spaceConfigSchema,
-  writeSpaceConfig,
-} from '../jira/space-config.js';
+import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
+import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { SCHEDULE_ZONE } from '../scheduler/calendar.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams } from './errors.js';
@@ -120,6 +116,11 @@ export const setupRoutes =
       if (!password) throw new HttpError(409, 'no-credentials', `Nessuna password salvata per ${mailbox.address}`);
       return deps.testMailbox(mailbox, password);
     });
+
+    /** Jira fields (id and name) for the mapping step of the wizard. */
+    app.get('/setup/fields', async () => ({
+      fields: (await deps.jira().listFields()).map((f) => ({ id: f.id, name: f.name, custom: f.custom === true })),
+    }));
 
     app.get('/setup/spaces/:key/plan', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);

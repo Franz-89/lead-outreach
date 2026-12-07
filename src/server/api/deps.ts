@@ -41,6 +41,8 @@ export interface SpaceState {
   lease: LeaseInfo | null;
   heldByThisPc: boolean;
   paused: boolean;
+  /** The lease was handed over from this PC: it will not take it back without an explicit take. */
+  handedOver?: boolean;
 }
 
 /** The runtime's side of the API: lease, pause and queue control. Implemented by `Runtime`; tests pass fakes. */
@@ -73,11 +75,13 @@ export interface ApiDeps {
   checkAi(provider: AiProvider): Promise<{ ok: boolean; version?: string; error?: string }>;
   testMailbox(mailbox: MailboxLocal, password: string): Promise<MailboxTestResult>;
   health: Pick<HealthService, 'status' | 'unblock'>;
-  jobs: Pick<JobRunner, 'enqueue' | 'get'>;
+  jobs: Pick<JobRunner, 'enqueue' | 'get' | 'list'>;
   ai: AiLike;
   imapFor?: ImapFor;
   runtime: SpaceControl;
   now?: () => Date;
+  /** True only in mock mode: the UI shows a ribbon so nobody mistakes the fake data for real ones. */
+  mock?: boolean;
 }
 
 export const nowOf = (deps: ApiDeps): Date => (deps.now ?? (() => new Date()))();

@@ -1,12 +1,14 @@
 import { eq } from 'drizzle-orm';
+import type { FastifyPluginAsync } from 'fastify';
 import type { Db } from '../db/index.js';
 import { leadsCache, uiSeen } from '../db/schema.js';
 import { readActivityWithText } from '../jira/activity.js';
 import { JiraError, type JiraClient } from '../jira/client.js';
 import { parseLead, type OutreachStatus } from '../jira/leads.js';
-import { readSpaceConfig, type SpaceConfig } from '../jira/space-config.js';
+import { readSpaceConfig } from '../jira/space-config.js';
+import { type SpaceConfig } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
-import { spaceOfIssue } from './errors.js';
+import { parse, spaceKeyParams, spaceOfIssue } from './errors.js';
 
 export type LeadRow = typeof leadsCache.$inferSelect;
 
@@ -97,3 +99,15 @@ export async function readThread(client: JiraClient, issueKey: string): Promise<
     messageId: e.messageId,
   }));
 }
+
+/** Every lead of a space with its status, including the ones never contacted (the "Lead" page). */
+export const leadRoutes =
+  (deps: ApiDeps): FastifyPluginAsync =>
+  async (app) => {
+    app.get('/spaces/:key/leads', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const seen = seenKeys(deps.db, key);
+      const rows = deps.db.select().from(leadsCache).where(eq(leadsCache.spaceKey, key)).orderBy(leadsCache.issueKey).all();
+      return { leads: rows.map((r) => leadSummary(r, seen)) };
+    });
+  };

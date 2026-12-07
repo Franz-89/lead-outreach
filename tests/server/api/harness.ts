@@ -13,7 +13,7 @@ import { leadsCache } from '../../../src/server/db/schema.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
 import { HealthService } from '../../../src/server/health/service.js';
 import { JiraClient } from '../../../src/server/jira/client.js';
-import { spaceConfigSchema, type SpaceConfig } from '../../../src/server/jira/space-config.js';
+import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
 import { fakeResolver } from '../health/fake-resolver.js';
 

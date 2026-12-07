@@ -4,10 +4,12 @@ import { DateTime } from 'luxon';
 import { eq } from 'drizzle-orm';
 import type { JiraClient } from '../../../src/server/jira/client.js';
 import type { Lead, OutreachStatus } from '../../../src/server/jira/leads.js';
-import { spaceConfigSchema, type Exclusion, type SpaceConfig } from '../../../src/server/jira/space-config.js';
+import { type Exclusion } from '../../../src/server/jira/space-config.js';
+import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
 import { leadsCache, queue, sendLog } from '../../../src/server/db/schema.js';
-import { newTemplateId, type Template, type TemplateKind } from '../../../src/server/templates/model.js';
+import { newTemplateId } from '../../../src/server/templates/model.js';
+import { type Template, type TemplateKind } from '../../../src/shared/schemas.js';
 import { planFollowUp } from '../../../src/server/scheduler/followups.js';
 import { rebuildQueue, type ApprovedDraft } from '../../../src/server/scheduler/queue.js';
 import {

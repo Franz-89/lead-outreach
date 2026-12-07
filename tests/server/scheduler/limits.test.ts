@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DateTime } from 'luxon';
-import { limitsSchema } from '../../../src/server/jira/space-config.js';
+import { limitsSchema } from '../../../src/shared/schemas.js';
 import { canSendNow, dailyAllowance, ionosHourlyCap, randomGapSec } from '../../../src/server/scheduler/limits.js';
 
 const limits = limitsSchema.parse({});

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { fieldMapSchema, readSpaceConfig, spaceConfigSchema, writeSpaceConfig } from '../jira/space-config.js';
+import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
+import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams } from './errors.js';
 import { requireConfig } from './leads.js';
@@ -57,6 +58,7 @@ export const spaceRoutes =
               autoMode: cfg.autoMode,
               paused: state.paused,
               heldByThisPc: state.heldByThisPc,
+              handedOver: state.handedOver ?? false,
               leaseHolder: state.lease ? { machineName: state.lease.machineName, expiresAt: state.lease.expiresAt } : null,
             });
           }

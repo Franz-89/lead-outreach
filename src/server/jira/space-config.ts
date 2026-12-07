@@ -2,63 +2,12 @@ import { z } from 'zod';
 import type { JiraClient } from './client.js';
 import { withKeyedLock } from '../util/keyed-mutex.js';
 import { readChunked, writeChunked } from './chunked-property.js';
+import { SPACE_KEY_RE, spaceConfigSchema, type SpaceConfig } from '../../shared/schemas.js';
 
 const CONFIG_LABEL = 'lead-outreach-config';
 const CONFIG_SUMMARY = '[Lead Outreach] Configurazione';
 const CONFIG_PROPERTY = 'lead-outreach.config';
 const EXCLUSIONS_PROPERTY = 'lead-outreach.exclusions';
-
-const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
-
-/** Jira field ids (e.g. `customfield_10001`) for each lead attribute. */
-export const fieldMapSchema = z.object({
-  email: z.string().min(1),
-  firstName: z.string().min(1).optional(),
-  lastName: z.string().min(1).optional(),
-  company: z.string().min(1).optional(),
-  language: z.string().min(1).optional(),
-  country: z.string().min(1).optional(),
-  source: z.string().min(1).optional(),
-  outreachStatus: z.string().min(1),
-  nextSendAt: z.string().min(1),
-  threadIds: z.string().min(1),
-  draftState: z.string().min(1),
-});
-export type FieldMap = z.infer<typeof fieldMapSchema>;
-
-export const limitsSchema = z
-  .object({
-  dailyCap: z.number().int().positive().default(20),
-  hardCap: z.number().int().positive().max(40).default(40),
-  warmup: z.array(z.number().int().positive()).default([5, 8, 12, 16, 20]),
-  delaySec: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).default([90, 420]),
-  windows: z
-    .array(z.tuple([time, time]))
-    .default([
-      ['09:00', '12:00'],
-      ['14:30', '17:30'],
-    ]),
-  followUpDays: z.array(z.number().int().positive()).default([4, 9]),
-  })
-  .refine((l) => l.delaySec[0] <= l.delaySec[1], { message: 'delaySec min must be <= max', path: ['delaySec'] })
-  .refine((l) => l.windows.every(([start, end]) => start < end), {
-    message: 'each window must start before it ends',
-    path: ['windows'],
-  });
-
-export const spaceConfigSchema = z.object({
-  spaceKey: z.string().min(1),
-  company: z.string().min(1),
-  mailbox: z.email(),
-  defaultLanguage: z.string().regex(/^[a-z]{2}$/),
-  autoMode: z.boolean().default(false),
-  limits: limitsSchema.default(() => limitsSchema.parse({})),
-  fieldMap: fieldMapSchema,
-  skipRoleAddresses: z.boolean().default(true),
-  /** Description of the offer and tone, given to the AI. */
-  offer: z.string(),
-});
-export type SpaceConfig = z.infer<typeof spaceConfigSchema>;
 
 export const exclusionSchema = z.object({
   address: z.string().min(1),
@@ -66,8 +15,6 @@ export const exclusionSchema = z.object({
   at: z.string().min(1),
 });
 export type Exclusion = z.infer<typeof exclusionSchema>;
-
-export const SPACE_KEY_RE = /^[A-Z][A-Z0-9_]+$/;
 
 /** Finds the config issue of a space (oldest if several); null when absent. Never creates. */
 export async function findConfigIssue(client: JiraClient, spaceKey: string): Promise<string | null> {
