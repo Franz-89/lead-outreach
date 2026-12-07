@@ -54,10 +54,10 @@
 - Produce: `buildApp(deps: AppDeps): Promise<FastifyInstance>` in `src/server/app.ts`. `AppDeps` cresce nei task successivi. `GET /api/health` restituisce `{ ok: true, version: string }`.
 - Script npm: `dev` (server con tsx in watch + Vite), `build`, `start` (server che serve `dist/web`), `test`, `test:integration`, `typecheck`, `lint`.
 
-- [ ] **Passo 1:** test `GET /api/health returns ok` con `app.inject`: status 200, `body.ok === true`
-- [ ] **Passo 2:** eseguire `npm test` → FALLISCE (modulo mancante)
-- [ ] **Passo 3:** implementare `buildApp` e `index.ts`. `index.ts` ascolta su `127.0.0.1:${PORT ?? 4780}` e in produzione serve `dist/web` con `@fastify/static`
-- [ ] **Passo 4:** `npm test` e `npm run typecheck` → PASSANO. `npm run dev` apre una pagina vuota "Lead Outreach" su `http://localhost:5173`
+- [x] **Passo 1:** test `GET /api/health returns ok` con `app.inject`: status 200, `body.ok === true`
+- [x] **Passo 2:** eseguire `npm test` → FALLISCE (modulo mancante)
+- [x] **Passo 3:** implementare `buildApp` e `index.ts`. `index.ts` ascolta su `127.0.0.1:${PORT ?? 4780}` e in produzione serve `dist/web` con `@fastify/static`
+- [x] **Passo 4:** `npm test` e `npm run typecheck` → PASSANO. `npm run dev` apre una pagina vuota "Lead Outreach" su `http://localhost:5173`
 - [ ] **Passo 5:** commit `chore: scaffold server and web app`
 
 ### Task 1.2: Impostazioni locali, identità del PC e segreti
