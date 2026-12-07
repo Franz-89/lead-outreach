@@ -58,7 +58,7 @@
 - [x] **Passo 2:** eseguire `npm test` → FALLISCE (modulo mancante)
 - [x] **Passo 3:** implementare `buildApp` e `index.ts`. `index.ts` ascolta su `127.0.0.1:${PORT ?? 4780}` e in produzione serve `dist/web` con `@fastify/static`
 - [x] **Passo 4:** `npm test` e `npm run typecheck` → PASSANO. `npm run dev` apre una pagina vuota "Lead Outreach" su `http://localhost:5173`
-- [ ] **Passo 5:** commit `chore: scaffold server and web app`
+- [x] **Passo 5:** commit `chore: scaffold server and web app`
 
 ### Task 1.2: Impostazioni locali, identità del PC e segreti
 
