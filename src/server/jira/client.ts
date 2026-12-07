@@ -39,6 +39,8 @@ export class JiraRateLimitError extends JiraError {
 export interface JiraClientOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
+  /** Per-request timeout. Defaults to 30 s. */
+  timeoutMs?: number;
 }
 
 const MAX_RATE_LIMIT_RETRIES = 3;
@@ -47,6 +49,9 @@ const MAX_PROPERTY_BYTES = 32768;
 const PAGE_SIZE = 100;
 const SPACES_PAGE_SIZE = 50; // documented max for /project/search
 const SERVER_ERROR_RETRY_DELAY_MS = 500;
+/** A longer Retry-After is not waited for: the call fails and the caller retries later. */
+const MAX_RETRY_AFTER_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 function parseRetryAfter(header: string | null): number {
   if (header === null) return DEFAULT_RETRY_AFTER_MS;
@@ -62,6 +67,7 @@ export class JiraClient {
   private readonly authHeader: string;
   private readonly fetchFn: typeof fetch;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly timeoutMs: number;
 
   constructor(
     baseUrl: string,
@@ -73,6 +79,7 @@ export class JiraClient {
     this.authHeader = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
     this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
   }
 
   /** 5xx retries are limited to idempotent calls; POSTs that create things must not be repeated. */
@@ -98,6 +105,7 @@ export class JiraClient {
           ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
       if (res.ok) return res;
       if (res.status === 404 && opts.allow404) return res;
@@ -108,7 +116,7 @@ export class JiraClient {
       }
       if (res.status === 429) {
         const retryAfterMs = parseRetryAfter(res.headers.get('Retry-After'));
-        if (rateLimitRetries >= MAX_RATE_LIMIT_RETRIES) {
+        if (rateLimitRetries >= MAX_RATE_LIMIT_RETRIES || retryAfterMs > MAX_RETRY_AFTER_MS) {
           throw new JiraRateLimitError(`Jira rate limit exceeded for ${where}`, retryAfterMs);
         }
         rateLimitRetries++;

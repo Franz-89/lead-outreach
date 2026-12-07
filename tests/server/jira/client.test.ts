@@ -122,6 +122,35 @@ describe('JiraClient', () => {
     expect(calls).toBe(4);
   });
 
+  it('fails at once with JiraRateLimitError when Retry-After asks for more than 60 s', async () => {
+    let calls = 0;
+    server.use(
+      http.get(`${BASE}/rest/api/3/myself`, () => {
+        calls++;
+        return new HttpResponse(null, { status: 429, headers: { 'Retry-After': '3600' } });
+      }),
+    );
+    const { client, sleep } = makeClient();
+    const err = await client.myself().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(JiraRateLimitError);
+    expect((err as JiraRateLimitError).retryAfterMs).toBe(3_600_000);
+    expect(calls).toBe(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('gives every request a timeout (30 s by default)', async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const hanging: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        signals.push(init?.signal);
+        init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));
+      });
+    const client = new JiraClient(BASE, 'me@example.com', 'secret-token', { fetch: hanging, timeoutMs: 20 });
+    const err = await client.myself().catch((e: unknown) => e);
+    expect((err as Error).name).toBe('TimeoutError');
+    expect(signals[0]).toBeInstanceOf(AbortSignal);
+  });
+
   it('retries a 5xx once', async () => {
     let calls = 0;
     server.use(

@@ -516,6 +516,23 @@ describe('SendLoop.tick: gates', () => {
 });
 
 describe('SendLoop.tick: at most once', () => {
+  it('a lease lost while claiming in Jira sends nothing and puts the lead back', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare', { [fieldMap.threadIds]: '<old@a.example>' });
+    h.jira.failUpdate = (fields) => {
+      // Another PC takes over the space while this one writes "invio in corso".
+      if ((fields[fieldMap.outreachStatus] as { value?: string } | undefined)?.value === 'invio in corso') h.leaseHolder.current = 'machine-b';
+      return false;
+    };
+    const r = await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(r.skipped[0]?.reason).toBe('lease-lost');
+    expect(h.db.select().from(sendLog).all()).toEqual([]);
+    expect(h.jira.status('LO-1')).toBe('da contattare');
+    expect(h.jira.field('LO-1', fieldMap.threadIds)).toBe('<old@a.example>');
+    expect(pending(h, 'LO-1')?.state).toBe('pending');
+  });
+
   it('never calls SMTP when the claim write fails', async () => {
     const h = harness();
     enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');

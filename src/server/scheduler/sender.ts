@@ -77,6 +77,8 @@ export interface SendLoopDeps {
   /** Visible opt-out line for languages without a built-in one (stored per space). */
   optOutLine?: (spaceKey: string, language: string) => Promise<string | null>;
   rng?: () => number;
+  /** Current time, read again right before SMTP for the last lease check. Defaults to the tick time. */
+  clock?: () => DateTime;
   sender?: (cfg: SpaceConfig, mailbox: MailboxLocal) => Sender;
   /** Receives `conversation.needs_attention` when a lead is flagged; absent = nobody listens. */
   events?: EventSink;
@@ -660,6 +662,19 @@ export class SendLoop {
     }
     setItemState(db, item.id, 'claimed');
     this.gaps.delete(mb.settings.address);
+
+    // The lease may have moved to another PC while the claim was written: then this PC must not send.
+    if (!(await this.leaseHeld(cfg.spaceKey, this.deps.clock?.() ?? now))) {
+      db.delete(sendLog).where(eq(sendLog.id, logRow.id)).run();
+      postponeItem(db, item.id, now.plus({ minutes: CLAIM_RETRY_MIN }));
+      try {
+        await setLeadStatus(client, cfg, lead.issueKey, lead.status, { threadIds: lead.threadIds }, db);
+      } catch (err) {
+        // The new holder finds the lead in "invio in corso" with no send and hands it to a person.
+        result.warnings.push(`${lead.issueKey}: could not undo the claim after losing the lease: ${message(err)}`);
+      }
+      return this.skip(result, item, 'lease-lost');
+    }
 
     // Step 5: SMTP. Any failure from here on leaves the lead for a person to check in Sent.
     try {

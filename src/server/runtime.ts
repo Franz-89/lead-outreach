@@ -463,6 +463,7 @@ ${token}` : '';
       events: this.events,
       sendLock: (fn) => this.sendSerial(fn),
       mailboxPaused: (address) => this.isMailboxPaused(address),
+      clock: () => this.now(),
     });
     return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined };
   }
