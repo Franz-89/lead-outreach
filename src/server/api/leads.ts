@@ -28,14 +28,17 @@ export interface LeadSummary {
   seen: boolean;
   /** Only for `da approvare`: the draft in Jira is already approved and waits for the queue. */
   draftApproved: boolean;
+  /** Only for `da approvare`: the version of the stored draft, sent back with a bulk approval. */
+  draftCreatedAt?: string;
 }
 
 export function seenKeys(db: Db, spaceKey: string): Set<string> {
   return new Set(db.select({ k: uiSeen.issueKey }).from(uiSeen).where(eq(uiSeen.spaceKey, spaceKey)).all().map((r) => r.k));
 }
 
-export function leadSummary(row: LeadRow, seen: Set<string>, draftApproved = false): LeadSummary {
+export function leadSummary(row: LeadRow, seen: Set<string>, draftApproved = false, draftCreatedAt?: string): LeadSummary {
   return {
+    ...(draftCreatedAt !== undefined ? { draftCreatedAt } : {}),
     issueKey: row.issueKey,
     spaceKey: row.spaceKey,
     email: row.email,

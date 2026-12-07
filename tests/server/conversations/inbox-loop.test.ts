@@ -234,7 +234,7 @@ describe('InboxLoop', () => {
     await h.loop.tick();
     const source = createDraftSource({ db: h.db, client });
     expect(await source.listApproved('LO')).toEqual([]);
-    await approveDraft(client, h.issue.key);
+    await approveDraft(client, h.issue.key, (await readDraft(client, h.issue.key))!.createdAt);
     const listed = await source.listApproved('LO');
     expect(listed).toEqual([
       {

@@ -397,7 +397,7 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
 
   it('6. approval through the API, then the reply is sent in the thread, on the same day as the first contact', async () => {
     const secondId = secondReplyId;
-    const res = await app.inject({ method: 'POST', url: '/api/drafts/approve', headers: LOCAL_HEADERS, payload: { issueKeys: [annaKey] } });
+    const res = await app.inject({ method: 'POST', url: '/api/drafts/approve', headers: LOCAL_HEADERS, payload: { drafts: [{ issueKey: annaKey, createdAt: draftOf(annaKey).createdAt }] } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ approved: 1, results: [{ issueKey: annaKey, ok: true }], sendsFromThisPc: { LO: true } });
     expect(draftOf(annaKey).approved).toBe(true);

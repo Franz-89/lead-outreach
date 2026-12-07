@@ -22,24 +22,27 @@ export const conversationFilter = z.enum(Object.keys(CONVERSATION_FILTERS) as [k
 const listQuery = z.object({ filter: conversationFilter.optional() });
 
 /**
- * The issue keys among `rows` in `da approvare` whose draft in Jira is already approved. Jira is the truth
- * across PCs, so the drafts are read live, at most 5 at a time; an unreadable draft counts as not approved.
+ * The drafts of the `rows` in `da approvare`, by issue key: approved or not, and their version. Jira is the truth
+ * across PCs, so the drafts are read live, at most 5 at a time; an unreadable draft is left out (not approved).
  */
-async function approvedDraftKeys(deps: ApiDeps, rows: { issueKey: string; status: string | null }[]): Promise<Set<string>> {
+async function draftStates(
+  deps: ApiDeps,
+  rows: { issueKey: string; status: string | null }[],
+): Promise<Map<string, { approved: boolean; createdAt: string }>> {
   const todo = rows.filter((r) => r.status === 'da approvare').map((r) => r.issueKey);
-  const approved = new Set<string>();
-  if (todo.length === 0) return approved;
+  const states = new Map<string, { approved: boolean; createdAt: string }>();
+  if (todo.length === 0) return states;
   const client = deps.jira();
   let next = 0;
   const worker = async (): Promise<void> => {
     while (next < todo.length) {
       const key = todo[next++]!;
       const draft = await readDraft(client, key).catch(() => null);
-      if (draft?.approved) approved.add(key);
+      if (draft) states.set(key, { approved: draft.approved, createdAt: draft.createdAt });
     }
   };
   await Promise.all(Array.from({ length: Math.min(5, todo.length) }, worker));
-  return approved;
+  return states;
 }
 
 export type ConversationFilter = keyof typeof CONVERSATION_FILTERS;
@@ -59,8 +62,13 @@ export async function listConversations(deps: ApiDeps, spaceKey: string, filter?
     // Leads that were never contacted are not conversations.
     .filter((r) => filter !== undefined || (r.outreachStatus ?? 'da contattare') !== 'da contattare');
   const seen = seenKeys(deps.db, spaceKey);
-  const approved = await approvedDraftKeys(deps, rows.map((r) => ({ issueKey: r.issueKey, status: r.outreachStatus })));
-  return { conversations: rows.map((r) => leadSummary(r, seen, approved.has(r.issueKey))) };
+  const drafts = await draftStates(deps, rows.map((r) => ({ issueKey: r.issueKey, status: r.outreachStatus })));
+  return {
+    conversations: rows.map((r) => {
+      const draft = drafts.get(r.issueKey);
+      return leadSummary(r, seen, draft?.approved === true, draft?.createdAt);
+    }),
+  };
 }
 
 /** One lead with its email history (from Jira) and its draft. */
@@ -93,9 +101,9 @@ export async function spaceBadges(deps: ApiDeps, spaceKey: string) {
     .where(eq(leadsCache.spaceKey, spaceKey))
     .all();
   const seen = seenKeys(deps.db, spaceKey);
-  const approved = await approvedDraftKeys(deps, rows);
+  const drafts = await draftStates(deps, rows);
   return {
-    daApprovare: rows.filter((r) => r.status === 'da approvare' && !approved.has(r.issueKey)).length,
+    daApprovare: rows.filter((r) => r.status === 'da approvare' && drafts.get(r.issueKey)?.approved !== true).length,
     richiedeAttenzione: rows.filter((r) => r.status === 'richiede attenzione').length,
     concluseNuove: rows.filter((r) => r.status === 'conclusa' && !seen.has(r.issueKey)).length,
   };

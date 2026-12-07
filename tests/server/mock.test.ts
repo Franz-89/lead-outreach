@@ -47,13 +47,13 @@ describe('mock app', () => {
     expect(lights.sort()).toEqual(['green', 'red', 'red*', 'yellow']);
 
     expect((await get('/api/spaces/HCASA/badges')).daApprovare).toBe(2); // 3 drafts, one already approved
-    const drafts = (await get('/api/spaces/HCASA/conversations?filter=da_approvare')).conversations as { draftApproved: boolean }[];
+    const drafts = (await get('/api/spaces/HCASA/conversations?filter=da_approvare')).conversations as { issueKey: string; draftApproved: boolean; draftCreatedAt: string }[];
     expect(drafts.map((d) => d.draftApproved).sort()).toEqual([false, false, true]);
     const failed = (await get('/api/spaces/STILO/jobs')).jobs[0];
     expect(failed).toMatchObject({ state: 'failed', error: 'nessun template di partenza' });
 
     // Approving one draft in the mock changes the queue, and sends nothing.
-    const approve = await app.inject({ method: 'POST', url: '/api/drafts/approve', headers: LOCAL_HEADERS, payload: { issueKeys: ['HCASA-2'] } });
+    const approve = await app.inject({ method: 'POST', url: '/api/drafts/approve', headers: LOCAL_HEADERS, payload: { drafts: [{ issueKey: 'HCASA-2', createdAt: drafts.find((d) => d.issueKey === 'HCASA-2')!.draftCreatedAt }] } });
     expect(approve.json().results).toEqual([{ issueKey: 'HCASA-2', ok: true }]);
     expect((await get('/api/spaces/HCASA/queue')).items.some((i: { issueKey: string; kind: string }) => i.issueKey === 'HCASA-2' && i.kind === 'reply')).toBe(true);
     await app.close();

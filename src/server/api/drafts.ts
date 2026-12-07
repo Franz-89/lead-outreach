@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { analyzeReply } from '../ai/reply-analysis.js';
 import {
   approveDraft,
+  DraftChangedError,
   discardDraft,
   MAX_BODY_CHARS,
   readDraft,
@@ -26,7 +27,19 @@ const editBody = z.strictObject({
   subject: z.string().min(1).max(300).optional(),
   body: z.string().min(1).max(MAX_BODY_CHARS),
 });
-const approveBody = z.strictObject({ issueKeys: z.array(z.string()).min(1).max(200) });
+/** Each draft with the version (`createdAt`) the person saw: an approval never covers a text nobody read. */
+export const approvalItem = z.strictObject({ issueKey: z.string(), createdAt: z.string().min(1) });
+export type ApprovalItem = z.infer<typeof approvalItem>;
+const approveBody = z.strictObject({ drafts: z.array(approvalItem).min(1).max(200) });
+
+/** Withdraws the reply already queued on this PC with an older text (the PC holding the lease re-checks anyway). */
+function cancelQueuedReply(deps: ApiDeps, issueKey: string): void {
+  deps.db
+    .update(queue)
+    .set({ state: 'cancelled' })
+    .where(and(eq(queue.issueKey, issueKey), eq(queue.kind, 'reply'), eq(queue.state, 'pending')))
+    .run();
+}
 
 const view = (d: ReplyDraft) => ({
   subject: d.subject,
@@ -49,24 +62,28 @@ export interface ApproveResult {
  * not from the cache): a `richiede attenzione` lead never has an approvable draft. This PC does not need the
  * sending lease: the lease holder sends at its next queue rebuild; if this PC is the holder it is rebuilt now.
  */
-export async function approveDrafts(deps: ApiDeps, issueKeys: string[]) {
+export async function approveDrafts(deps: ApiDeps, items: ApprovalItem[]) {
   const results: ApproveResult[] = [];
   const approvedSpaces = new Set<string>();
-  for (const issueKey of [...new Set(issueKeys)]) {
+  const done = new Set<string>();
+  for (const { issueKey, createdAt } of items) {
+    if (done.has(issueKey)) continue;
+    done.add(issueKey);
     try {
       const { status, client } = await liveStatus(deps, issueKey);
       if (status !== 'da approvare') {
         results.push({ issueKey, ok: false, error: `not-approvable: ${status}` });
         continue;
       }
-      if (!(await approveDraft(client, issueKey))) {
+      if (!(await approveDraft(client, issueKey, createdAt))) {
         results.push({ issueKey, ok: false, error: 'no-draft' });
         continue;
       }
       approvedSpaces.add(spaceOfIssue(issueKey));
       results.push({ issueKey, ok: true });
     } catch (err) {
-      const error = err instanceof HttpError ? err.code : err instanceof JiraError ? 'jira' : 'error';
+      const error =
+        err instanceof DraftChangedError ? 'draft-changed' : err instanceof HttpError ? err.code : err instanceof JiraError ? 'jira' : 'error';
       results.push({ issueKey, ok: false, error });
     }
   }
@@ -87,14 +104,24 @@ export interface DraftEdit {
   body: string;
 }
 
-/** Replaces the text of a draft of a lead in `da approvare`. An edited text is a new text: it must be approved again. */
+/**
+ * Replaces the text of a draft of a lead in `da approvare`. An edited text is a new version (new `createdAt`): it must
+ * be approved again, and a reply already queued with the old text is withdrawn.
+ */
 export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEdit) {
   const { status, client } = await liveStatus(deps, issueKey);
   if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può modificare`);
   const draft = await readDraft(client, issueKey);
   if (!draft) throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');
-  const next: ReplyDraft = { ...draft, ...(edit.subject ? { subject: edit.subject } : {}), body: edit.body, approved: false };
+  const next: ReplyDraft = {
+    ...draft,
+    ...(edit.subject ? { subject: edit.subject } : {}),
+    body: edit.body,
+    approved: false,
+    createdAt: nowOf(deps).toISOString(),
+  };
   await saveDraft(client, issueKey, next);
+  cancelQueuedReply(deps, issueKey);
   return { draft: view(next) };
 }
 
@@ -142,6 +169,7 @@ ${signature}`;
   if (body.length > MAX_BODY_CHARS) throw new HttpError(409, 'draft-too-long', 'La bozza generata è troppo lunga');
   const next: ReplyDraft = { ...draft, body, language, approved: false, createdAt: nowOf(deps).toISOString() };
   await saveDraft(client, issueKey, next);
+  cancelQueuedReply(deps, issueKey);
   return { draft: view(next), classificazione: analysis.classificazione };
 }
 
@@ -149,7 +177,7 @@ export const draftRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
     // Registered before `/drafts/:issueKey` routes: `approve` is a literal path, not an issue key.
-    app.post('/drafts/approve', async (req) => approveDrafts(deps, parse(approveBody, req.body).issueKeys));
+    app.post('/drafts/approve', async (req) => approveDrafts(deps, parse(approveBody, req.body).drafts));
 
     app.put('/drafts/:issueKey', async (req) => {
       const { issueKey } = parse(issueKeyParams, req.params);
@@ -162,11 +190,7 @@ export const draftRoutes =
       const draft = await readDraft(client, issueKey);
       if (!draft && status !== 'da approvare') throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');
       await discardDraft(client, issueKey, deps.imapFor);
-      deps.db
-        .update(queue)
-        .set({ state: 'cancelled' })
-        .where(and(eq(queue.issueKey, issueKey), eq(queue.kind, 'reply'), eq(queue.state, 'pending')))
-        .run();
+      cancelQueuedReply(deps, issueKey);
       // `da approvare` without a draft is a dead end; the lead goes to a person.
       let next = status;
       if (status === 'da approvare') {

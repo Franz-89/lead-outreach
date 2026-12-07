@@ -40,7 +40,7 @@ export function Conversations({ spaceKey, filter, issueKey, onChanged }: Props) 
   }, [spaceKey, filter]);
 
   const rows = list.data ?? [];
-  const approvable = useMemo(() => rows.filter((r) => r.status === 'da approvare' && !r.draftApproved), [rows]);
+  const approvable = useMemo(() => rows.filter((r) => r.status === 'da approvare' && !r.draftApproved && r.draftCreatedAt), [rows]);
   const allSelected = approvable.length > 0 && approvable.every((r) => selected.has(r.issueKey));
 
   const toggle = (key: string) =>
@@ -52,7 +52,10 @@ export function Conversations({ spaceKey, filter, issueKey, onChanged }: Props) 
     });
 
   async function approveSelected() {
-    const keys = approvable.filter((r) => selected.has(r.issueKey)).map((r) => r.issueKey);
+    // Each draft goes with the version the list showed: a draft that changed since then is refused.
+    const keys = approvable
+      .filter((r) => selected.has(r.issueKey))
+      .map((r) => ({ issueKey: r.issueKey, createdAt: r.draftCreatedAt! }));
     if (keys.length === 0) return;
     setBusy(true);
     setError(null);
@@ -294,7 +297,11 @@ function DraftEditor({ issueKey, draft, onChanged }: { issueKey: string; draft: 
         {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
         {info && <Notice tone="ok" live>{info}</Notice>}
         <div className="row">
-          <button className="btn btn-primary" disabled={busy !== null || dirty || draft.approved} onClick={() => void run('approve', async () => { await api.approve([issueKey]); return 'Bozza approvata: entra nella coda di invio.'; })}>
+          <button className="btn btn-primary" disabled={busy !== null || dirty || draft.approved} onClick={() => void run('approve', async () => {
+            const [result] = (await api.approve([{ issueKey, createdAt: draft.createdAt }])).results;
+            if (!result?.ok) throw new Error(approveReason(result?.error));
+            return 'Bozza approvata: entra nella coda di invio.';
+          })}>
             {draft.approved ? 'Già approvata' : 'Approva'}
           </button>
           <button className="btn" disabled={busy !== null || !dirty || body.trim() === ''} onClick={() => void run('save', async () => { await api.editDraft(issueKey, { subject, body }); return 'Modifiche salvate. Ora puoi approvare.'; })}>

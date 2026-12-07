@@ -12,10 +12,11 @@ afterEach(() => {
 const lead = (n: number, company: string, status = 'da approvare', draftApproved = false) => ({
   issueKey: `HCASA-${n}`, spaceKey: 'HCASA', email: `c${n}@example.it`, firstName: 'Nome', lastName: `Cognome${n}`, company,
   language: 'it', country: 'IT', source: null, status, nextSendAt: null, seen: false, draftApproved,
+  ...(status === 'da approvare' ? { draftCreatedAt: `2026-12-07T09:0${n}:00.000Z` } : {}),
 });
 
 describe('bulk approval of drafts', () => {
-  it('selecting 3 drafts and pressing "Approva selezionate" makes ONE call with the 3 keys, and shows each result', async () => {
+  it('selecting 3 drafts and pressing "Approva selezionate" makes ONE call with the 3 keys and their draft versions, and shows each result', async () => {
     const { calls } = mockFetch({
       'GET /api/spaces/HCASA/conversations?filter=da_approvare': {
         conversations: [lead(2, 'Arredi Bianchi'), lead(3, 'Casa Ferrari'), lead(4, 'Collins Home'), lead(5, 'Altra Srl', 'richiede attenzione')],
@@ -43,7 +44,12 @@ describe('bulk approval of drafts', () => {
     await waitFor(() => expect(screen.getByRole('status')).toBeTruthy());
     const approveCalls = calls.filter((c) => c.method === 'POST' && c.path === '/api/drafts/approve');
     expect(approveCalls).toHaveLength(1);
-    expect((approveCalls[0]!.body as { issueKeys: string[] }).issueKeys).toEqual(['HCASA-2', 'HCASA-3', 'HCASA-4']);
+    // Each key goes with the version of the draft the list showed: the approval is bound to that text.
+    expect((approveCalls[0]!.body as { drafts: unknown[] }).drafts).toEqual([
+      { issueKey: 'HCASA-2', createdAt: '2026-12-07T09:02:00.000Z' },
+      { issueKey: 'HCASA-3', createdAt: '2026-12-07T09:03:00.000Z' },
+      { issueKey: 'HCASA-4', createdAt: '2026-12-07T09:04:00.000Z' },
+    ]);
 
     // The per-key results of the API are shown, the failed one with its reason.
     const results = within(screen.getByRole('status'));
@@ -98,7 +104,30 @@ describe('already approved drafts', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Seleziona tutte le bozze/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Approva selezionate (2)' }));
     await waitFor(() => expect(calls.some((c) => c.path === '/api/drafts/approve')).toBe(true));
-    const body = calls.find((c) => c.path === '/api/drafts/approve')!.body as { issueKeys: string[] };
-    expect(body.issueKeys).toEqual(['HCASA-2', 'HCASA-4']);
+    const body = calls.find((c) => c.path === '/api/drafts/approve')!.body as { drafts: { issueKey: string }[] };
+    expect(body.drafts.map((d) => d.issueKey)).toEqual(['HCASA-2', 'HCASA-4']);
+  });
+});
+
+describe('approving one draft', () => {
+  const detail = {
+    lead: lead(2, 'Arredi Bianchi'),
+    messages: [],
+    draft: { subject: 'Re: Offerta', body: 'Grazie.', approved: false, mailbox: 'info@hermescasa.example', language: 'it', createdAt: '2026-12-07T09:30:00.000Z' },
+  };
+
+  it('sends the version it shows and reports a draft that changed meanwhile', async () => {
+    const { calls } = mockFetch({
+      'GET /api/conversations/HCASA-2': detail,
+      'POST /api/conversations/HCASA-2/seen': { ok: true },
+      'GET /api/spaces/HCASA/conversations': { conversations: [lead(2, 'Arredi Bianchi')] },
+      'POST /api/drafts/approve': { approved: 0, results: [{ issueKey: 'HCASA-2', ok: false, error: 'draft-changed' }], sendsFromThisPc: {} },
+    });
+    render(<Conversations spaceKey="HCASA" issueKey="HCASA-2" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Approva' }));
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/drafts/approve')).toBe(true));
+    expect(calls.find((c) => c.path === '/api/drafts/approve')!.body).toEqual({ drafts: [{ issueKey: 'HCASA-2', createdAt: '2026-12-07T09:30:00.000Z' }] });
+    expect(await screen.findByText(/bozza è cambiata/i)).toBeTruthy();
+    expect(screen.queryByText(/Bozza approvata: entra nella coda/)).toBeNull();
   });
 });

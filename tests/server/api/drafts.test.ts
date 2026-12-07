@@ -9,6 +9,9 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
+/** The approve body: each key with the draft version the caller saw. */
+const seen = (...keys: string[]) => ({ drafts: keys.map((issueKey) => ({ issueKey, createdAt: draftOf().createdAt })) });
+
 const statusOf = (h: Harness, key: string): unknown => (h.fake.find(key)!.fields[fieldMap.outreachStatus] as { value: string }).value;
 
 describe('draft routes', () => {
@@ -16,7 +19,7 @@ describe('draft routes', () => {
     const h = await makeHarness();
     h.seedSpace();
     const keys = [1, 2, 3].map(() => h.seedLead({ draft: draftOf() }).key);
-    const res = await h.inject('POST', '/api/drafts/approve', { issueKeys: keys });
+    const res = await h.inject('POST', '/api/drafts/approve', seen(...keys));
     expect(res.status).toBe(200);
     expect(res.json.approved).toBe(3);
     expect(res.json.results.every((r: { ok: boolean }) => r.ok)).toBe(true);
@@ -29,7 +32,7 @@ describe('draft routes', () => {
     h.seedSpace();
     h.runtimeState.current = { lease: null, heldByThisPc: false, paused: false };
     const { key } = h.seedLead({ draft: draftOf() });
-    const res = await h.inject('POST', '/api/drafts/approve', { issueKeys: [key] });
+    const res = await h.inject('POST', '/api/drafts/approve', seen(key));
     expect(res.json.sendsFromThisPc).toEqual({ LO: false });
     expect(h.fake.find(key)!.properties.get('lead-outreach.draft')).toMatchObject({ approved: true });
     expect(statusOf(h, key)).toBe('da approvare');
@@ -41,7 +44,7 @@ describe('draft routes', () => {
     h.seedSpace();
     const attention = h.seedLead({ status: 'richiede attenzione', draft: draftOf() }).key;
     const noDraft = h.seedLead({}).key;
-    const res = await h.inject('POST', '/api/drafts/approve', { issueKeys: [attention, noDraft] });
+    const res = await h.inject('POST', '/api/drafts/approve', seen(attention, noDraft));
     expect(res.json.approved).toBe(0);
     expect(res.json.results).toEqual([
       { issueKey: attention, ok: false, error: 'not-approvable: richiede attenzione' },
@@ -56,15 +59,38 @@ describe('draft routes', () => {
     const { key } = h.seedLead({ draft: draftOf() });
     // The cache still says da approvare, Jira says somebody concluded it.
     h.fake.find(key)!.fields[fieldMap.outreachStatus] = { value: 'conclusa' };
-    const res = await h.inject('POST', '/api/drafts/approve', { issueKeys: [key] });
+    const res = await h.inject('POST', '/api/drafts/approve', seen(key));
     expect(res.json.results[0].error).toBe('not-approvable: conclusa');
+  });
+
+  it('refuses with draft-changed when the stored draft is not the version the caller saw', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    // The caller read the draft of 09:30; a newer reply replaced it at 10:00.
+    const { key } = h.seedLead({ draft: draftOf({ body: 'Bozza della seconda risposta.', createdAt: '2026-12-07T10:00:00.000Z' }) });
+    const res = await h.inject('POST', '/api/drafts/approve', seen(key));
+    expect(res.json.approved).toBe(0);
+    expect(res.json.results).toEqual([{ issueKey: key, ok: false, error: 'draft-changed' }]);
+    expect((await readDraft(h.client, key))?.approved).toBe(false);
+    expect(h.runtime.calls).not.toContain('requeue LO');
+  });
+
+  it('the list gives the version of each draft to approve, so a bulk approval is bound to it', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const { key } = h.seedLead({ draft: draftOf() });
+    const res = await h.inject('GET', '/api/spaces/LO/conversations?filter=da_approvare');
+    expect(res.json.conversations[0]).toMatchObject({ issueKey: key, draftCreatedAt: draftOf().createdAt });
   });
 
   it('rejects an empty or malformed approve body with 400', async () => {
     const h = await makeHarness();
-    expect((await h.inject('POST', '/api/drafts/approve', { issueKeys: [] })).status).toBe(400);
+    expect((await h.inject('POST', '/api/drafts/approve', { drafts: [] })).status).toBe(400);
     expect((await h.inject('POST', '/api/drafts/approve', {})).status).toBe(400);
-    expect((await h.inject('POST', '/api/drafts/approve', { issueKeys: ['not a key'] })).json.results[0].ok).toBe(false);
+    // A key without the version that was seen is refused: an approval is always bound to one text.
+    expect((await h.inject('POST', '/api/drafts/approve', { issueKeys: ['LO-1'] })).status).toBe(400);
+    expect((await h.inject('POST', '/api/drafts/approve', { drafts: [{ issueKey: 'LO-1' }] })).status).toBe(400);
+    expect((await h.inject('POST', '/api/drafts/approve', seen('not a key'))).json.results[0].ok).toBe(false);
   });
 
   it('PUT /drafts/:issueKey edits the text and withdraws the approval', async () => {
@@ -75,6 +101,20 @@ describe('draft routes', () => {
     expect(res.status).toBe(200);
     expect(res.json.draft).toMatchObject({ body: 'Testo nuovo.', approved: false });
     expect(await readDraft(h.client, key)).toMatchObject({ body: 'Testo nuovo.', approved: false, inReplyTo: '<reply-1@example.it>' });
+  });
+
+  it('an edit is a new version and cancels the reply already queued with the old text', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const { key } = h.seedLead({ draft: draftOf({ approved: true }) });
+    h.db.insert(queue).values({ spaceKey: 'LO', issueKey: key, kind: 'reply', dueAt: '2026-12-07T10:00:00.000Z' }).run();
+    const res = await h.inject('PUT', `/api/drafts/${key}`, { body: 'Testo nuovo.' });
+    expect(res.json.draft.createdAt).not.toBe(draftOf().createdAt);
+    expect(h.db.select().from(queue).all()[0]?.state).toBe('cancelled');
+    // Approving the old version is refused; the new one can be approved.
+    expect((await h.inject('POST', '/api/drafts/approve', seen(key))).json.results[0].error).toBe('draft-changed');
+    const ok = await h.inject('POST', '/api/drafts/approve', { drafts: [{ issueKey: key, createdAt: res.json.draft.createdAt }] });
+    expect(ok.json.approved).toBe(1);
   });
 
   it('PUT refuses an empty body, a missing draft and a lead that is not da approvare', async () => {
@@ -116,6 +156,16 @@ describe('draft routes', () => {
       expect(h.prompts[0]).toContain('Buongiorno, la nostra offerta.');
       const stored = await readDraft(h.client, key);
       expect(stored).toMatchObject({ body: res.json.draft.body, approved: false, inReplyTo: '<reply-1@example.it>', mailbox: 'sender@example.com' });
+    });
+
+    it('cancels the reply already queued with the old text', async () => {
+      const h = await makeHarness();
+      h.seedSpace();
+      const { key } = h.seedLead({ draft: draftOf({ approved: true }) });
+      h.db.insert(queue).values({ spaceKey: 'LO', issueKey: key, kind: 'reply', dueAt: '2026-12-07T10:00:00.000Z' }).run();
+      await logActivity(h.client, key, { direction: 'in', at: '2026-12-02T09:00:00Z', subject: 'Re: Proposta', body: 'Mi interessa molto la vostra offerta, potete spiegarmi meglio come funziona?', messageId: '<reply-1@example.it>' });
+      expect((await h.inject('POST', `/api/drafts/${key}/regenerate`)).status).toBe(200);
+      expect(h.db.select().from(queue).all()[0]?.state).toBe('cancelled');
     });
 
     it('answers 409 when the received text is not stored in Jira', async () => {

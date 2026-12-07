@@ -44,6 +44,7 @@ export function approveReason(code: string | undefined): string {
   if (m) return `Non approvabile: stato «${m[1]}»`;
   const map: Record<string, string> = {
     'no-draft': 'Non c’è nessuna bozza da approvare',
+    'draft-changed': 'La bozza è cambiata dopo che l’hai letta: riaprila e controllala prima di approvare',
     'lead-not-found': 'Lead non trovato',
     'invalid-lead': 'Il lead non ha un indirizzo email valido',
     'space-not-configured': 'Lo spazio non è configurato',

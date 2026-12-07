@@ -6,7 +6,7 @@ import { JiraError } from '../jira/client.js';
 import { addExclusion, findConfigIssue } from '../jira/space-config.js';
 import { MAX_HINT_CHARS } from '../ai/reply-analysis.js';
 import { HttpError, nowOf, type ApiDeps } from '../api/deps.js';
-import { approveDrafts, regenerateDraft, updateDraft } from '../api/drafts.js';
+import { approvalItem, approveDrafts, regenerateDraft, updateDraft } from '../api/drafts.js';
 import { concludeLead, conversationDetail, conversationFilter, listConversations, spaceBadges } from '../api/conversations.js';
 import { ISSUE_KEY_RE, spaceOfIssue } from '../api/errors.js';
 import { listMailboxHealth } from '../api/health.js';
@@ -211,10 +211,16 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
     def({
       name: 'approve_drafts',
       description:
-        'Approva le bozze indicate: l’email parte nei limiti e nelle fasce orarie dello spazio. Disattivato di default: funziona solo negli spazi dove una persona ha attivato «consenti approvazione da IA esterna», altrimenti la chiamata fallisce e non approva nulla. Un lead che non è in «da approvare» (per esempio «richiede attenzione») viene rifiutato, gli altri vengono approvati.',
-      input: z.strictObject({ issueKeys: z.array(issueKey).min(1).max(50) }),
+        'Approva le bozze indicate: l’email parte nei limiti e nelle fasce orarie dello spazio. Disattivato di default: funziona solo negli spazi dove una persona ha attivato «consenti approvazione da IA esterna», altrimenti la chiamata fallisce e non approva nulla. Per ogni bozza indica `createdAt`, la versione mostrata da get_thread: se nel frattempo la bozza è cambiata viene rifiutata (draft-changed). Un lead che non è in «da approvare» (per esempio «richiede attenzione») viene rifiutato, gli altri vengono approvati.',
+      input: z.strictObject({
+        drafts: z
+          .array(approvalItem.extend({ issueKey, createdAt: z.string().min(1).describe('La versione della bozza (draft.createdAt di get_thread)') }))
+          .min(1)
+          .max(50),
+      }),
       readOnly: false,
-      async run({ issueKeys }) {
+      async run({ drafts }) {
+        const issueKeys = drafts.map((d) => d.issueKey);
         const client = deps.jira();
         // All or nothing for the permission: a single space that does not allow it refuses the whole call.
         for (const space of new Set(issueKeys.map(spaceOfIssue))) {
@@ -227,7 +233,7 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
             );
           }
         }
-        const result = await approveDrafts(deps, issueKeys);
+        const result = await approveDrafts(deps, drafts);
         const warnings: string[] = [];
         for (const r of result.results.filter((x) => x.ok)) {
           const { auditWarning } = await audit({ issueKey: r.issueKey }, 'approve_drafts', 'Bozza approvata: l’email partirà nei limiti dello spazio.');

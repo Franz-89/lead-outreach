@@ -127,6 +127,8 @@ interface Harness {
   leaseHolder: { current: string | null };
   exclusions: Exclusion[];
   drafts: ApprovedDraft[];
+  /** What Jira holds right now, by issue key; when absent the queued draft counts as stored and approved. */
+  stored: Map<string, (ApprovedDraft & { approved: boolean }) | null>;
   markSent: ReturnType<typeof vi.fn>;
   languageReady: ReturnType<typeof vi.fn>;
   loop: SendLoop;
@@ -171,6 +173,7 @@ function harness(opts: Options = {}): Harness {
   const blocked = new Set<string>();
   const exclusions: Exclusion[] = [];
   const drafts: ApprovedDraft[] = [];
+  const stored = new Map<string, (ApprovedDraft & { approved: boolean }) | null>();
   const markSent = vi.fn(async () => undefined);
   const languageReady = vi.fn(async () => true);
   const mx = opts.mx ?? 'ok';
@@ -199,13 +202,21 @@ function harness(opts: Options = {}): Harness {
       list: async (_space, _lang, kind) => templates.pick(kind),
     },
     readExclusions: async () => exclusions,
-    drafts: { listApproved: async () => drafts, markSent },
+    drafts: {
+      listApproved: async () => drafts,
+      markSent,
+      current: async (issueKey) => {
+        if (stored.has(issueKey)) return stored.get(issueKey) ?? null;
+        const d = drafts.find((x) => x.issueKey === issueKey);
+        return d ? { ...d, approved: true } : null;
+      },
+    },
     languageReady,
     rng: () => 0, // minimum gap: 90 s
     ...(opts.events ? { events: opts.events } : {}),
   };
   const loop = new SendLoop(deps);
-  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, markSent, languageReady, loop, leads: [], templates, cfgs };
+  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, markSent, languageReady, loop, leads: [], templates, cfgs };
 }
 
 /** Registers the lead in Jira + cache and queues it. */
@@ -282,6 +293,7 @@ ${optOut}`)).toBe(true);
       body: 'Grazie della risposta.',
       inReplyTo: '<abc@c.example>',
       references: ['<lo.aaaaaaaaaaaaaaaaaaaaaaaaaa@acme.example>'],
+      createdAt: '2026-12-01T08:00:00.000Z',
     });
     h.db.insert(leadsCache).values({ issueKey: 'LO-3', spaceKey: 'LO', email: 'reply@c.example', updatedAt: 'x' }).run();
     rebuildQueue(
@@ -319,6 +331,7 @@ ${optOut}`)).toBe(true);
       body: 'Grazie della risposta.',
       inReplyTo: '<abc@c.example>',
       references: [],
+      createdAt: '2026-12-01T08:00:00.000Z',
     };
     h.drafts.push(draft);
     h.db.insert(leadsCache).values({ issueKey: 'LO-3', spaceKey: 'LO', email: 'reply@c.example', updatedAt: 'x' }).run();
@@ -329,6 +342,69 @@ ${optOut}`)).toBe(true);
     expect(h.markSent).toHaveBeenCalledWith(expect.objectContaining({ issueKey: 'LO-3' }), r.sent[0]!.messageId);
     expect(r.warnings.some((w) => w.includes('clearing the sent draft failed'))).toBe(true);
     expect(h.jira.status('LO-3')).toBe('in conversazione');
+  });
+
+  describe('the approval is bound to the draft version', () => {
+    const queued = (h: Harness): ApprovedDraft => {
+      h.jira.addLead('LO-3', 'reply@c.example', 'da approvare');
+      const draft: ApprovedDraft = {
+        id: 'LO-3',
+        spaceKey: 'LO',
+        issueKey: 'LO-3',
+        mailbox: 'sales@acme.example',
+        subject: 'Re: Offerta',
+        body: 'Testo approvato v1.',
+        inReplyTo: '<abc@c.example>',
+        references: [],
+        createdAt: '2026-12-01T08:00:00.000Z',
+      };
+      h.drafts.push(draft);
+      h.db.insert(leadsCache).values({ issueKey: 'LO-3', spaceKey: 'LO', email: 'reply@c.example', outreachStatus: 'da approvare', updatedAt: 'x' }).run();
+      rebuildQueue(h.db, [], T0, h.drafts);
+      return draft;
+    };
+
+    it('a draft edited after its approval (approval withdrawn) is not sent and its queue row is cancelled', async () => {
+      const h = harness();
+      const draft = queued(h);
+      h.stored.set('LO-3', { ...draft, body: 'Testo corretto v2.', approved: false, createdAt: '2026-12-01T09:00:00.000Z' });
+      const r = await h.loop.tick(T0);
+      expect(r.sent).toHaveLength(0);
+      expect(h.smtp.send).not.toHaveBeenCalled();
+      expect(r.skipped.some((s) => s.reason.startsWith('draft-changed'))).toBe(true);
+      expect(pending(h, 'LO-3')?.state).toBe('cancelled');
+      expect(h.db.select().from(sendLog).all()).toHaveLength(0);
+    });
+
+    it('a newer draft stored after the approval (a new reply arrived) is not sent', async () => {
+      const h = harness();
+      const draft = queued(h);
+      h.stored.set('LO-3', { ...draft, body: 'Bozza della seconda risposta.', approved: false, createdAt: '2026-12-01T09:30:00.000Z' });
+      const r = await h.loop.tick(T0);
+      expect(h.smtp.send).not.toHaveBeenCalled();
+      expect(pending(h, 'LO-3')?.state).toBe('cancelled');
+      expect(r.sent).toHaveLength(0);
+    });
+
+    it('a draft that disappeared from Jira is not sent', async () => {
+      const h = harness();
+      queued(h);
+      h.stored.set('LO-3', null);
+      await h.loop.tick(T0);
+      expect(h.smtp.send).not.toHaveBeenCalled();
+      expect(pending(h, 'LO-3')?.state).toBe('cancelled');
+    });
+
+    it('sends the text read from Jira right before the claim, not the queued snapshot', async () => {
+      const h = harness();
+      const draft = queued(h);
+      h.stored.set('LO-3', { ...draft, body: 'Testo in Jira.', approved: true });
+      const r = await h.loop.tick(T0);
+      expect(r.sent).toHaveLength(1);
+      const parsed = await simpleParser((h.smtp.send.mock.calls[0] as unknown[])[2] as Buffer);
+      expect(parsed.text).toContain('Testo in Jira.');
+      expect(parsed.text).not.toContain('Testo approvato v1.');
+    });
   });
 
   it('does not call markSent for first contacts', async () => {
@@ -558,7 +634,7 @@ describe('SendLoop.tick: same recipient earlier today', () => {
     const h = harness();
     sentToday(h, 'same@client.example');
     h.jira.addLead('LO-3', 'same@client.example', 'da approvare');
-    h.drafts.push({ id: 'd1', spaceKey: 'LO', issueKey: 'LO-3', mailbox: 'sales@acme.example', subject: 'Re: Offerta', body: 'Grazie.', inReplyTo: '<abc@client.example>', references: [] });
+    h.drafts.push({ id: 'd1', spaceKey: 'LO', issueKey: 'LO-3', mailbox: 'sales@acme.example', subject: 'Re: Offerta', body: 'Grazie.', inReplyTo: '<abc@client.example>', references: [], createdAt: '2026-12-01T08:00:00.000Z' });
     h.db.insert(leadsCache).values({ issueKey: 'LO-3', spaceKey: 'LO', email: 'same@client.example', outreachStatus: 'da approvare', updatedAt: 'x' }).run();
     rebuildQueue(h.db, [], T0, h.drafts);
 
@@ -668,7 +744,7 @@ describe('SendLoop.rebuild', () => {
   it('rebuilds the queue from the lead cache and the approved drafts', async () => {
     const h = harness();
     h.db.insert(leadsCache).values({ issueKey: 'LO-1', spaceKey: 'LO', email: 'a@a.example', outreachStatus: 'da contattare', updatedAt: 'x' }).run();
-    h.drafts.push({ id: 'd', spaceKey: 'LO', issueKey: 'LO-2', mailbox: 'sales@acme.example', subject: 's', body: 'b', inReplyTo: '<r@x>', references: [] });
+    h.drafts.push({ id: 'd', spaceKey: 'LO', issueKey: 'LO-2', mailbox: 'sales@acme.example', subject: 's', body: 'b', inReplyTo: '<r@x>', references: [], createdAt: '2026-12-01T08:00:00.000Z' });
     expect(await h.loop.rebuild(T0)).toBe(2);
     expect(h.db.select().from(queue).all().map((q) => q.kind).sort()).toEqual(['first', 'reply']);
   });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { JiraClient } from '../jira/client.js';
-import { leadsFromCache, type ApprovedDraft, type DraftSource } from '../scheduler/queue.js';
+import { leadsFromCache, type ApprovedDraft, type DraftSource, type StoredDraft } from '../scheduler/queue.js';
 import type { ImapMailbox } from '../mail/imap.js';
 
 export const DRAFT_PROPERTY = 'lead-outreach.draft';
@@ -40,10 +40,23 @@ export async function readDraft(client: JiraClient, issueKey: string): Promise<R
   return parsed.success ? parsed.data : null;
 }
 
-/** Marks the draft as approved (the send loop picks it up). Returns the draft, or null when there is none. */
-export async function approveDraft(client: JiraClient, issueKey: string): Promise<ReplyDraft | null> {
+/** The stored draft is not the version the person (or the AI client) saw: nothing was approved. */
+export class DraftChangedError extends Error {
+  constructor(readonly issueKey: string) {
+    super(`the draft of ${issueKey} changed since it was read`);
+    this.name = 'DraftChangedError';
+  }
+}
+
+/**
+ * Marks the draft as approved (the send loop picks it up). The approval is bound to the version the caller saw:
+ * when the stored draft has another `createdAt` it throws `DraftChangedError` and approves nothing.
+ * Returns the draft, or null when there is none.
+ */
+export async function approveDraft(client: JiraClient, issueKey: string, seenCreatedAt: string): Promise<ReplyDraft | null> {
   const draft = await readDraft(client, issueKey);
   if (!draft) return null;
+  if (draft.createdAt !== seenCreatedAt) throw new DraftChangedError(issueKey);
   const approved = { ...draft, approved: true };
   await saveDraft(client, issueKey, approved);
   return approved;
@@ -104,10 +117,27 @@ export function createDraftSource(deps: DraftSourceDeps): DraftSource {
       return out;
     },
 
+    async current(issueKey: string): Promise<StoredDraft | null> {
+      const draft = await readDraft(deps.client, issueKey);
+      if (!draft) return null;
+      return {
+        id: issueKey,
+        spaceKey: issueKey.slice(0, issueKey.lastIndexOf('-')),
+        issueKey,
+        mailbox: draft.mailbox,
+        subject: draft.subject,
+        body: draft.body,
+        inReplyTo: draft.inReplyTo,
+        references: draft.references,
+        createdAt: draft.createdAt,
+        approved: draft.approved,
+      };
+    },
+
     async markSent(draft: ApprovedDraft): Promise<void> {
       const stored = await readDraft(deps.client, draft.issueKey).catch(() => null);
       // A newer draft (a later reply) that no person has seen yet must survive.
-      if (!stored || (draft.createdAt !== undefined && stored.createdAt !== draft.createdAt)) return;
+      if (!stored || stored.createdAt !== draft.createdAt) return;
       await deps.client.deleteProperty(draft.issueKey, DRAFT_PROPERTY);
       await deleteImapCopy(stored, deps.imapFor);
     },

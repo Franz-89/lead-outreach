@@ -65,11 +65,14 @@ describe('tools/list', () => {
     const token = await tokenOf(h);
     for (const extra of [{ autoMode: true }, { limits: { dailyCap: 40 } }, { password: 'x' }, { allowExternalApproval: true }]) {
       expect((await callTool(h, token, 'pause_space', { spaceKey: 'LO', ...extra })).isError, JSON.stringify(extra)).toBe(true);
-      expect((await callTool(h, token, 'approve_drafts', { issueKeys: ['LO-1'], ...extra })).isError, JSON.stringify(extra)).toBe(true);
+      expect((await callTool(h, token, 'approve_drafts', { drafts: seen('LO-1'), ...extra })).isError, JSON.stringify(extra)).toBe(true);
     }
     expect(h.runtime.calls).not.toContain('pause LO');
   });
 });
+
+/** Each key with the draft version the caller saw (the one `get_thread` shows). */
+const seen = (...keys: string[]) => keys.map((issueKey) => ({ issueKey, createdAt: draftOf().createdAt }));
 
 describe('approve_drafts', () => {
   const approvedOf = (h: Awaited<ReturnType<typeof makeHarness>>, key: string) =>
@@ -79,7 +82,7 @@ describe('approve_drafts', () => {
     const h = await makeHarness();
     h.seedSpace();
     const a = h.seedLead({ draft: draftOf() });
-    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { issueKeys: [a.key] });
+    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { drafts: seen(a.key) });
     expect(out.isError).toBe(true);
     expect(out.text).toMatch(/allowExternalApproval|approvazione/i);
     expect(approvedOf(h, a.key)).toBe(false);
@@ -91,7 +94,7 @@ describe('approve_drafts', () => {
     h.seedSpace(testConfig({ allowExternalApproval: true }));
     const ok = h.seedLead({ draft: draftOf() });
     const attention = h.seedLead({ status: 'richiede attenzione', draft: draftOf() });
-    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { issueKeys: [attention.key, ok.key] });
+    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { drafts: seen(attention.key, ok.key) });
     expect(out.isError).toBe(false);
     const byKey = Object.fromEntries((out.data.results as { issueKey: string; ok: boolean; error?: string }[]).map((r) => [r.issueKey, r]));
     expect(byKey[attention.key]).toMatchObject({ ok: false });
@@ -101,11 +104,20 @@ describe('approve_drafts', () => {
     expect(approvedOf(h, attention.key)).toBe(false);
   });
 
+  it('refuses a draft whose version is not the one the client read (draft-changed)', async () => {
+    const h = await makeHarness();
+    h.seedSpace(testConfig({ allowExternalApproval: true }));
+    const a = h.seedLead({ draft: draftOf({ createdAt: '2026-12-07T11:00:00.000Z' }) });
+    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { drafts: seen(a.key) });
+    expect(out.data.results).toEqual([{ issueKey: a.key, ok: false, error: 'draft-changed' }]);
+    expect(approvedOf(h, a.key)).toBe(false);
+  });
+
   it('refuses the whole call when any lead belongs to a space that does not allow it', async () => {
     const h = await makeHarness();
     h.seedSpace(testConfig({ allowExternalApproval: true }));
     const a = h.seedLead({ draft: draftOf() });
-    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { issueKeys: [a.key, 'ZZ-1'] });
+    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { drafts: seen(a.key, 'ZZ-1') });
     expect(out.isError).toBe(true);
     expect(approvedOf(h, a.key)).toBe(false);
   });
@@ -114,7 +126,7 @@ describe('approve_drafts', () => {
     const h = await makeHarness();
     h.seedSpace(testConfig({ allowExternalApproval: true }));
     const a = h.seedLead({ draft: draftOf() });
-    await callTool(h, await tokenOf(h), 'approve_drafts', { issueKeys: [a.key] });
+    await callTool(h, await tokenOf(h), 'approve_drafts', { drafts: seen(a.key) });
     const log = await readActivity(h.client, a.key);
     expect(log.some((e) => e.note === MCP_NOTE)).toBe(true);
   });

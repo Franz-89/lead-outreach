@@ -34,6 +34,7 @@ import {
   setItemState,
   type ApprovedDraft,
   type DraftSource,
+  type StoredDraft,
   type QueueKind,
   type QueueRow,
 } from './queue.js';
@@ -467,7 +468,18 @@ export class SendLoop {
     let inReplyTo: string | undefined;
     let references: string[] | undefined;
     if (kind === 'reply') {
-      const draft = item.payload as unknown as ApprovedDraft;
+      // The approval is bound to one version of the draft: re-read it now and send only that text.
+      const queued = item.payload as unknown as ApprovedDraft;
+      let draft: StoredDraft | null;
+      try {
+        draft = (await this.deps.drafts?.current?.(lead.issueKey)) ?? null;
+      } catch (err) {
+        return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), `jira-unreachable: ${message(err)}`);
+      }
+      if (!draft) return cancel('draft-changed: no draft');
+      if (!draft.approved) return cancel('draft-changed: not approved');
+      if (!queued.createdAt || draft.createdAt !== queued.createdAt) return cancel('draft-changed: newer version');
+      if (draft.mailbox.toLowerCase() !== mb.settings.address.toLowerCase()) return cancel('draft-changed: other mailbox');
       subject = draft.subject;
       text = draft.body;
       inReplyTo = draft.inReplyTo;

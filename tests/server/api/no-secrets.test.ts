@@ -66,7 +66,7 @@ describe('no secret ever leaves through the API', () => {
       ['GET', `/api/conversations/${key}`],
       ['POST', `/api/conversations/${key}/seen`],
       ['PUT', `/api/drafts/${key}`, { body: 'Nuovo testo.' }],
-      ['POST', '/api/drafts/approve', { issueKeys: [key] }],
+      ['POST', '/api/drafts/approve', { drafts: [{ issueKey: key, createdAt: '2026-12-07T09:30:00.000Z' }] }],
       ['POST', `/api/drafts/${key}/regenerate`],
       ['POST', `/api/drafts/${key}/discard`],
       ['GET', '/api/spaces/LO/queue'],

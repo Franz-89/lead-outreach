@@ -88,6 +88,8 @@ export interface LeadSummary {
   nextSendAt: string | null;
   seen: boolean;
   draftApproved: boolean;
+  /** Only for `da approvare`: the version of the draft, sent back with the approval. */
+  draftCreatedAt?: string;
 }
 
 export interface ThreadMessage {
@@ -209,8 +211,8 @@ export const api = {
   markSeen: (issueKey: string) => call<{ ok: true }>('POST', `/api/conversations/${enc(issueKey)}/seen`),
   leads: (key: string) => call<{ leads: LeadSummary[] }>('GET', `/api/spaces/${enc(key)}/leads`).then((r) => r.leads),
 
-  /** One call for any number of drafts; the answer holds the result of each key. */
-  approve: (issueKeys: string[]) => call<ApproveResponse>('POST', '/api/drafts/approve', { issueKeys }),
+  /** One call for any number of drafts, each with the version that was shown; the answer holds the result of each key. */
+  approve: (drafts: { issueKey: string; createdAt: string }[]) => call<ApproveResponse>('POST', '/api/drafts/approve', { drafts }),
   editDraft: (issueKey: string, edit: { subject?: string; body: string }) =>
     call<{ draft: DraftView }>('PUT', `/api/drafts/${enc(issueKey)}`, edit).then((r) => r.draft),
   discardDraft: (issueKey: string) => call<{ ok: true; status: string }>('POST', `/api/drafts/${enc(issueKey)}/discard`),

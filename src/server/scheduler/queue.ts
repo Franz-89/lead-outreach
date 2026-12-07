@@ -32,12 +32,20 @@ export interface ApprovedDraft {
   body: string;
   inReplyTo: string;
   references: string[];
-  /** Creation time of the stored draft, to tell it from a newer one. */
-  createdAt?: string;
+  /** Version of the stored draft (its creation or last edit time): an approval is bound to it. */
+  createdAt: string;
 }
+
+/** A draft as stored right now, approved or not. */
+export type StoredDraft = ApprovedDraft & { approved: boolean };
 
 export interface DraftSource {
   listApproved(spaceKey: string): Promise<ApprovedDraft[]>;
+  /**
+   * The draft of a lead as stored right now (read from Jira), or null when there is none. The send loop reads it
+   * right before the claim: a reply goes out only if it is still approved and still the same version.
+   */
+  current?(issueKey: string): Promise<StoredDraft | null>;
   /** Called, best effort, after the reply of `draft` was sent with `messageId`: clears the stored draft. */
   markSent?(draft: ApprovedDraft, messageId: string): Promise<void>;
 }
