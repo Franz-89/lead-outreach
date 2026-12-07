@@ -31,3 +31,15 @@ export interface JiraField {
   custom?: boolean;
   [key: string]: unknown;
 }
+
+export interface JiraFieldContext {
+  id: string;
+  name: string;
+  isGlobalContext?: boolean;
+}
+
+export interface JiraFieldOption {
+  id: string;
+  value: string;
+  disabled?: boolean;
+}

@@ -18,7 +18,20 @@ export interface FakeIssue {
   properties: Map<string, unknown>;
 }
 
-export function createFakeJira(baseUrl: string) {
+export interface FakeField {
+  id: string;
+  name: string;
+  custom: boolean;
+  schema: { type: string; custom: string };
+  contexts: { id: string; name: string; isGlobalContext: boolean; options: { id: string; value: string }[] }[];
+}
+
+export interface FakeJiraOptions {
+  /** When false, new select fields get no default context (Jira normally creates a global one). */
+  defaultContext?: boolean;
+}
+
+export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {}) {
   const issues: FakeIssue[] = [];
   let nextId = 10000;
   const counters = new Map<string, number>();
@@ -42,6 +55,27 @@ export function createFakeJira(baseUrl: string) {
     return issue;
   }
 
+  const fields: FakeField[] = [];
+  let nextFieldId = 10100;
+  let nextContextId = 20000;
+  let nextOptionId = 30000;
+
+  function addField(name: string, customType: string, withContext = true): FakeField {
+    const field: FakeField = {
+      id: `customfield_${nextFieldId++}`,
+      name,
+      custom: true,
+      schema: { type: 'string', custom: customType },
+      contexts: [],
+    };
+    if (withContext) {
+      field.contexts.push({ id: String(nextContextId++), name: `${name} context`, isGlobalContext: true, options: [] });
+    }
+    fields.push(field);
+    return field;
+  }
+
+  const findField = (id: string) => fields.find((f) => f.id === id);
   const find = (key: string) => issues.find((i) => i.key === key);
   const base = `${baseUrl}/rest/api/3`;
 
@@ -91,7 +125,47 @@ export function createFakeJira(baseUrl: string) {
       propertyLog.push(`DELETE ${prop}`);
       return new HttpResponse(null, { status: 204 });
     }),
+    http.get(`${base}/field`, () =>
+      HttpResponse.json(fields.map((f) => ({ id: f.id, name: f.name, custom: f.custom, schema: f.schema }))),
+    ),
+    http.post(`${base}/field`, async ({ request }) => {
+      const body = (await request.json()) as { name: string; type: string };
+      const field = addField(body.name, body.type, fakeOptions.defaultContext ?? true);
+      return HttpResponse.json(
+        { id: field.id, name: field.name, custom: true, schema: field.schema },
+        { status: 201 },
+      );
+    }),
+    http.get(`${base}/field/:id/context`, ({ params }) => {
+      const field = findField(String(params.id));
+      if (!field) return new HttpResponse(null, { status: 404 });
+      return HttpResponse.json({
+        values: field.contexts.map(({ id, name, isGlobalContext }) => ({ id, name, isGlobalContext })),
+        isLast: true,
+      });
+    }),
+    http.post(`${base}/field/:id/context`, async ({ params, request }) => {
+      const field = findField(String(params.id));
+      if (!field) return new HttpResponse(null, { status: 404 });
+      const { name } = (await request.json()) as { name: string };
+      const ctx = { id: String(nextContextId++), name, isGlobalContext: true, options: [] };
+      field.contexts.push(ctx);
+      return HttpResponse.json({ id: ctx.id, name: ctx.name }, { status: 201 });
+    }),
+    http.get(`${base}/field/:id/context/:ctx/option`, ({ params }) => {
+      const ctx = findField(String(params.id))?.contexts.find((c) => c.id === String(params.ctx));
+      if (!ctx) return new HttpResponse(null, { status: 404 });
+      return HttpResponse.json({ values: ctx.options, isLast: true });
+    }),
+    http.post(`${base}/field/:id/context/:ctx/option`, async ({ params, request }) => {
+      const ctx = findField(String(params.id))?.contexts.find((c) => c.id === String(params.ctx));
+      if (!ctx) return new HttpResponse(null, { status: 404 });
+      const { options } = (await request.json()) as { options: { value: string }[] };
+      const created = options.map((o) => ({ id: String(nextOptionId++), value: o.value }));
+      ctx.options.push(...created);
+      return HttpResponse.json({ options: created });
+    }),
   ];
 
-  return { handlers, issues, addIssue, find, propertyLog };
+  return { handlers, issues, addIssue, find, propertyLog, fields, addField };
 }

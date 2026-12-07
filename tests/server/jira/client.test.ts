@@ -308,4 +308,37 @@ describe('JiraClient', () => {
       fields: { project: { key: 'A' }, issuetype: { name: 'Task' }, summary: 'sum', labels: ['l'] },
     });
   });
+
+  it('reads contexts and options, creates contexts and adds options', async () => {
+    const { client } = makeClient();
+    const calls: { method: string; path: string; body: unknown }[] = [];
+    server.use(
+      http.get(`${BASE}/rest/api/3/field/customfield_1/context`, ({ request }) => {
+        calls.push({ method: 'GET', path: new URL(request.url).pathname, body: null });
+        return HttpResponse.json({ values: [{ id: '5', name: 'c', isGlobalContext: true }], isLast: true });
+      }),
+      http.post(`${BASE}/rest/api/3/field/customfield_1/context`, async ({ request }) => {
+        calls.push({ method: 'POST', path: new URL(request.url).pathname, body: await request.json() });
+        return HttpResponse.json({ id: '6', name: 'g' }, { status: 201 });
+      }),
+      http.get(`${BASE}/rest/api/3/field/customfield_1/context/5/option`, ({ request }) => {
+        calls.push({ method: 'GET', path: new URL(request.url).pathname, body: null });
+        return HttpResponse.json({ values: [{ id: '1', value: 'a' }], isLast: true });
+      }),
+      http.post(`${BASE}/rest/api/3/field/customfield_1/context/5/option`, async ({ request }) => {
+        calls.push({ method: 'POST', path: new URL(request.url).pathname, body: await request.json() });
+        return HttpResponse.json({ options: [] });
+      }),
+    );
+    expect(await client.getFieldContexts('customfield_1')).toEqual([{ id: '5', name: 'c', isGlobalContext: true }]);
+    expect(await client.createFieldContext('customfield_1', 'g')).toEqual({ id: '6', name: 'g' });
+    expect(await client.listFieldOptions('customfield_1', '5')).toEqual([{ id: '1', value: 'a' }]);
+    await client.addFieldOptions('customfield_1', '5', ['x', 'y']);
+    expect(calls[1]!.body).toEqual({ name: 'g' });
+    expect(calls[3]).toEqual({
+      method: 'POST',
+      path: '/rest/api/3/field/customfield_1/context/5/option',
+      body: { options: [{ value: 'x' }, { value: 'y' }] },
+    });
+  });
 });

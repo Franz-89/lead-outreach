@@ -1,7 +1,9 @@
 import type {
   Adf,
   JiraField,
+  JiraFieldContext,
   JiraFieldDefinition,
+  JiraFieldOption,
   JiraIssue,
   JiraSpace,
   JiraUser,
@@ -223,6 +225,43 @@ export class JiraClient {
 
   createField(def: JiraFieldDefinition): Promise<JiraField> {
     return this.json('POST', '/rest/api/3/field', def);
+  }
+
+  private async paginate<T>(path: string): Promise<T[]> {
+    const out: T[] = [];
+    let startAt = 0;
+    for (;;) {
+      const page = await this.json<{ values: T[]; isLast?: boolean }>(
+        'GET',
+        `${path}?startAt=${startAt}&maxResults=${PAGE_SIZE}`,
+      );
+      out.push(...page.values);
+      if (page.isLast !== false || page.values.length === 0) return out;
+      startAt += page.values.length;
+    }
+  }
+
+  getFieldContexts(fieldId: string): Promise<JiraFieldContext[]> {
+    return this.paginate(`/rest/api/3/field/${encodeURIComponent(fieldId)}/context`);
+  }
+
+  /** Creates a global context (no project or issue type restriction). */
+  createFieldContext(fieldId: string, name: string): Promise<JiraFieldContext> {
+    return this.json('POST', `/rest/api/3/field/${encodeURIComponent(fieldId)}/context`, { name });
+  }
+
+  listFieldOptions(fieldId: string, contextId: string): Promise<JiraFieldOption[]> {
+    return this.paginate(
+      `/rest/api/3/field/${encodeURIComponent(fieldId)}/context/${encodeURIComponent(contextId)}/option`,
+    );
+  }
+
+  async addFieldOptions(fieldId: string, contextId: string, values: string[]): Promise<void> {
+    await this.request(
+      'POST',
+      `/rest/api/3/field/${encodeURIComponent(fieldId)}/context/${encodeURIComponent(contextId)}/option`,
+      { body: { options: values.map((value) => ({ value })) } },
+    );
   }
 
   createIssue(

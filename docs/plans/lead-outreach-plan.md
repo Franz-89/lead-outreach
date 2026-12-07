@@ -196,14 +196,14 @@
   Lo stato della bozza vive in `Outreach stato` = `da approvare`, mentre il testo della bozza sta nella proprietà `lead-outreach.draft` del lead.
 - Nota: aggiungere i campi alla schermata dello spazio richiede passi manuali in Jira. `planSpaceSetup` li elenca come istruzioni testuali per l'interfaccia.
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - con 2 campi già esistenti con lo stesso nome, il piano li riusa e ne crea 3;
   - `applySpaceSetup` restituisce un `FieldMap` con 5 id;
   - `planSpaceSetup` non scrive nulla (nessuna richiesta POST)
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: plan and apply jira space setup`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: plan and apply jira space setup`
 
 ### Task 2.4: Lettura dei lead e registro attività
 
