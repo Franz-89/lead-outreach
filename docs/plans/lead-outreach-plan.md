@@ -352,15 +352,15 @@
   - `release()`;
   - `holder(): Promise<LeaseInfo|null>`
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - due `LeaseManager` su macchine diverse con contratto valido: il secondo ottiene `false`;
   - contratto scaduto da 16 minuti: il secondo lo ottiene;
   - scaduto da 10 minuti: no;
   - se la rilettura mostra un altro `machineId` (scrittura concorrente simulata), `tryAcquire` restituisce `false`
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: per-space sending lease stored in jira`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: per-space sending lease stored in jira`
 
 ### Task 4.4: Coda e invio "al massimo una volta"
 
