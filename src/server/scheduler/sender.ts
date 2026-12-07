@@ -41,6 +41,17 @@ import {
 
 export const UNSUBSCRIBE_SUBJECT = 'Disiscrizione';
 const NOT_CONFIRMED_NOTE = 'invio non confermato: controllare Inviati';
+const SMTP_ERROR_MAX = 200;
+
+/** A short, single-line SMTP error text with the password (plain or base64) and any AUTH token removed. */
+function smtpErrorText(err: unknown, password: string): string {
+  let text = message(err).replace(/\s+/g, ' ').trim();
+  text = text.replace(/(AUTH\s+(?:PLAIN|LOGIN|XOAUTH2)\s+)\S+/gi, '$1***');
+  for (const secret of [password, Buffer.from(password).toString('base64')]) {
+    if (secret) text = text.split(secret).join('***');
+  }
+  return text.length > SMTP_ERROR_MAX ? `${text.slice(0, SMTP_ERROR_MAX - 1)}…` : text;
+}
 const CLAIM_RETRY_MIN = 15;
 const UNVERIFIED_RETRY_MIN = 60;
 /** Candidates examined per mailbox per tick; each one costs Jira reads. */
@@ -679,11 +690,12 @@ export class SendLoop {
     // Step 5: SMTP. Any failure from here on leaves the lead for a person to check in Sent.
     try {
       await this.deps.smtp.send(mb.settings, password, raw, { from: mb.settings.address, to: lead.email.trim() });
-    } catch {
+    } catch (err) {
+      const detail = smtpErrorText(err, password);
       db.update(sendLog).set({ result: 'failed' }).where(eq(sendLog.id, logRow.id)).run();
       setItemState(db, item.id, 'done');
-      await this.flagForAttention(cfg, lead, now, NOT_CONFIRMED_NOTE, result, messageId);
-      this.skip(result, item, 'smtp-failed');
+      await this.flagForAttention(cfg, lead, now, `${NOT_CONFIRMED_NOTE} (errore SMTP: ${detail})`, result, messageId);
+      this.skip(result, item, `smtp-failed: ${detail}`);
       return 'failed';
     }
 

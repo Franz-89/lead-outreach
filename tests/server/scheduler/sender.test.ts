@@ -569,6 +569,24 @@ describe('SendLoop.tick: at most once', () => {
     expect(h.smtp.send).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a short SMTP error text in the skip reason and the Jira note, never the password', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    const b64 = Buffer.from('pw').toString('base64');
+    h.smtp.send.mockRejectedValueOnce(new Error(`535 5.7.8 Authentication failed for user with pw (AUTH PLAIN ${b64}) ` + 'x'.repeat(500)));
+    const r = await h.loop.tick(T0);
+    const reason = r.skipped[0]!.reason;
+    expect(reason).toMatch(/^smtp-failed: 535 5\.7\.8 Authentication failed/);
+    expect(reason.length).toBeLessThan(260);
+    const note = JSON.stringify(h.jira.comments[0]?.body);
+    expect(note).toContain('invio non confermato: controllare Inviati');
+    expect(note).toContain('535 5.7.8 Authentication failed');
+    for (const text of [reason, note]) {
+      expect(text).not.toMatch(/\bpw\b/);
+      expect(text).not.toContain(b64);
+    }
+  });
+
   it('keeps the send recorded when copying to Sent or the Jira follow-up writes fail', async () => {
     const h = harness();
     enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
