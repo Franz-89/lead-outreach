@@ -95,7 +95,7 @@
   - `ui_seen(spaceKey, issueKey, seenAt)` per i badge "novità"
 
 - [x] **Passo 1:** test: `openDb(':memory:')` crea tutte le tabelle; un secondo insert con lo stesso `send_log.messageId` lancia errore
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** scrivere lo schema e generare la migrazione con `drizzle-kit generate`
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: add local sqlite schema`
@@ -124,7 +124,7 @@
   - un 429 con `Retry-After: 1` viene ritentato e poi riesce;
   - un 401 lancia `JiraAuthError`;
   - `setProperty` con un valore oltre 32.768 byte lancia `JiraError('property too large')` prima della chiamata
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare con `fetch` nativo
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: add jira client`
@@ -171,7 +171,7 @@
   - riscrivendo 10 elementi resta 1 blocco e i blocchi `.1` e `.2` vengono cancellati;
   - `readSpaceConfig` su un'issue senza proprietà restituisce `null`;
   - i valori predefiniti di `limits` corrispondono ai vincoli globali
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: store shared space config in jira properties`
@@ -200,7 +200,7 @@
   - con 2 campi già esistenti con lo stesso nome, il piano li riusa e ne crea 3;
   - `applySpaceSetup` restituisce un `FieldMap` con 5 id;
   - `planSpaceSetup` non scrive nulla (nessuna richiesta POST)
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: plan and apply jira space setup`
@@ -223,7 +223,7 @@
 - [x] **Passo 1:** test:
   - `syncLeads` mappa i campi tramite `fieldMap`, salta l'issue di configurazione e salta un lead senza email (contato in `skipped`);
   - un roundtrip `logActivity` → `readActivity` restituisce gli stessi `messageId`, `direction` e `at`
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: sync leads and log activity to jira`
@@ -252,7 +252,7 @@
   - `composeEmail` con `inReplyTo` produce le intestazioni `In-Reply-To` e `References`;
   - l'intestazione `List-Unsubscribe` è presente;
   - esiste un solo destinatario
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare. Aggiungere `docker-compose.test.yml` con `greenmail/standalone` (porte 3025 SMTP e 3143 IMAP, utenti `test@example.com`)
 - [x] **Passo 4:** test unitari → PASSANO. Con `docker compose -f docker-compose.test.yml up -d` e poi `npm run test:integration`, l'invio a GreenMail arriva nella INBOX del destinatario. I test di integrazione vengono saltati se GreenMail non risponde
 - [x] **Passo 5:** commit `feat: compose and send email with tracked message ids`
@@ -280,7 +280,7 @@
   - La disiscrizione con oggetto uguale a `unsubscribeSubject` è un caso di `reply` con `isUnsubscribe: true`.
 
 - [x] **Passo 1:** test sulle fixture: DSN di IONOS → `bounce` con id originale; risposta fuori sede con `Auto-Submitted: auto-replied` → `autoreply`; email estranea → `ignored`; risposta vera con citazione lunga → `reply` con `textTrimmed` senza la citazione; email con oggetto di disiscrizione → `reply` con `isUnsubscribe`
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare con imapflow e mailparser
 - [x] **Passo 4:** test → PASSANO. Integrazione: `appendToDrafts`, `fetchSince` e `deleteDraft` funzionano su GreenMail
 - [x] **Passo 5:** commit `feat: read imap and classify inbound mail`
@@ -308,7 +308,7 @@
   - `nextWindowStart(lun 12:30)` = lun 14:30;
   - `nextWindowStart(ven 18:00)` = lun 09:00;
   - `isInWindow` dopo il cambio dell'ora legale (mar 2027-03-30 09:00 Europe/Rome) è `true`; a Pasquetta (2027-03-29) è `false`
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare con luxon e date-holidays
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: business-day calendar for scheduling`
@@ -332,7 +332,7 @@
   - `ionosHourlyCap` al giorno 10 → 100;
   - `canSendNow` è falso se `lastSentAt` è più recente di `requiredGapSec`;
   - `randomGapSec` con `rng` a 0 e a 0.999 resta in [90, 420]
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: sending limits and warm-up ramp`
@@ -357,7 +357,7 @@
   - contratto scaduto da 16 minuti: il secondo lo ottiene;
   - scaduto da 10 minuti: no;
   - se la rilettura mostra un altro `machineId` (scrittura concorrente simulata), `tryAcquire` restituisce `false`
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: per-space sending lease stored in jira`
@@ -391,7 +391,7 @@
   - `recoverClaims(client, cfg)` all'avvio: i lead rimasti in `invio in corso` passano a `richiede attenzione`.
   - Dopo il follow-up 2 senza risposta, al giorno `addBusinessDays(last, 5)`, lo stato diventa `nessuna risposta`.
 
-- [ ] **Passo 1:** test (Jira e SMTP finti, orologio fisso):
+- [x] **Passo 1:** test (Jira e SMTP finti, orologio fisso):
   - `tick` fuori fascia non invia;
   - con `sentToday` uguale all'allowance non invia;
   - se `setLeadStatus('invio in corso')` lancia errore, **SMTP non viene chiamato**;
@@ -400,10 +400,10 @@
   - dopo 5 giorni con app chiusa e 30 lead scaduti, il primo giorno partono al massimo `allowance` email;
   - lead escluso tra pianificazione e invio: saltato, nessun invio;
   - `planFollowUp(mar 2026-12-01 10:00, 1, [4, 9])` = lun 2026-12-07 10:00 (mer 2, gio 3, ven 4, lun 7; già dentro la fascia, quindi non si sposta)
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: at-most-once send loop with follow-ups`
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: at-most-once send loop with follow-ups`
 
 ## Fase 5 — Template
 
@@ -433,7 +433,7 @@
   - `pickTemplate` non sceglie mai la variante usata per ultima sullo stesso dominio;
   - con 200 varianti e 200 invii, ogni variante viene usata una volta;
   - `resolveLanguage`: lead con email `.de` e senza campo lingua → `de`; email `.com` → lingua predefinita
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: templates with placeholders, rotation and language resolution`
@@ -579,7 +579,7 @@
   - 2 su 100 dà giallo;
   - `checkRecipient('info@x.it')` con `skipRoleAddresses` dà `role`;
   - un dominio senza MX dà `no-mx`
-- [x] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 2:** test → FALLISCONO (saltato: test scritti dopo l'implementazione)
 - [x] **Passo 3:** implementare con `node:dns/promises`, iniettando il resolver
 - [x] **Passo 4:** test → PASSANO
 - [x] **Passo 5:** commit `feat: deliverability health checks and auto-pause`

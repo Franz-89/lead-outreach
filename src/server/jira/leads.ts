@@ -37,7 +37,7 @@ function textValue(raw: unknown): string | undefined {
 }
 
 /** Parses a Jira issue into a Lead; null when it has no valid email or an unknown status. */
-function parseLead(spaceKey: string, issueKey: string, fields: Record<string, unknown>, cfg: SpaceConfig): Lead | null {
+export function parseLead(spaceKey: string, issueKey: string, fields: Record<string, unknown>, cfg: SpaceConfig): Lead | null {
   const map = cfg.fieldMap;
   const get = (id: string | undefined) => (id ? textValue(fields[id]) : undefined);
   const email = get(map.email);
