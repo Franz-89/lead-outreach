@@ -80,6 +80,28 @@ export interface SendLoopDeps {
   sender?: (cfg: SpaceConfig, mailbox: MailboxLocal) => Sender;
   /** Receives `conversation.needs_attention` when a lead is flagged; absent = nobody listens. */
   events?: EventSink;
+  /**
+   * Serialises the send decision of every send loop of the runtime: from the gate check (window, caps, gap) and the
+   * same-recipient check to the insert of the claim in send_log. Without it two loops sharing a mailbox or a recipient
+   * could both pass the checks before either claimed. Absent = this loop only (tests of a single loop).
+   */
+  sendLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+/** Everything needed to finish a send whose claim row is already in send_log. */
+interface Claimed {
+  item: QueueRow;
+  cfg: SpaceConfig;
+  mb: MailboxRuntime;
+  lead: Lead;
+  kind: SendKind;
+  raw: Buffer;
+  messageId: string;
+  password: string;
+  subject: string;
+  text: string;
+  sentAt: string;
+  logRowId: number;
 }
 
 export interface TickResult {
@@ -258,18 +280,25 @@ export class SendLoop {
         for (const item of list) result.skipped.push({ spaceKey: item.spaceKey, issueKey: item.issueKey, reason: 'mailbox-blocked' });
         continue;
       }
-      const gate = new Map<string, boolean>();
+      const lock = this.deps.sendLock ?? (<T>(fn: () => Promise<T>) => fn());
       let attempts = 0;
+      // A closed gate stays closed for the rest of the tick (other sends can only close it further).
+      const closed = new Set<string>();
       for (const item of list) {
         const space = this.spaces.get(item.spaceKey)!;
-        let open = gate.get(item.spaceKey);
-        if (open === undefined) {
-          open = this.gateOpen(mb, space.cfg, now) && (await hasLease(item.spaceKey));
-          gate.set(item.spaceKey, open);
+        if (closed.has(item.spaceKey) || !(await hasLease(item.spaceKey))) continue;
+        if (attempts >= MAX_CANDIDATES_PER_MAILBOX) break;
+        // The gate is read again under the lock for every candidate: another loop may have sent meanwhile.
+        const step = await lock(async () => {
+          if (!this.gateOpen(mb, space.cfg, now)) return 'closed' as const;
+          return this.prepare(item, space.cfg, mb, now, result);
+        });
+        if (step === 'closed') {
+          closed.add(item.spaceKey);
+          continue;
         }
-        if (!open) continue;
-        if (attempts++ >= MAX_CANDIDATES_PER_MAILBOX) break;
-        const outcome = await this.process(item, space.cfg, mb, now, result);
+        attempts++;
+        const outcome = typeof step === 'string' ? step : await this.deliver(step, now, result);
         if (outcome !== 'skipped') break; // one email per mailbox per tick
       }
     }
@@ -393,15 +422,21 @@ export class SendLoop {
     }
   }
 
-  private async process(
+  /**
+   * Steps 2-4 up to the local claim: re-reads the lead, checks exclusions, recipient and same-day rule, builds the
+   * content and inserts the `claimed` row in send_log. Runs under the send lock. Returns the outcome when nothing is
+   * to be sent, or the claim to deliver.
+   */
+  private async prepare(
     item: QueueRow,
     cfg: SpaceConfig,
     mb: MailboxRuntime,
     now: DateTime,
     result: TickResult,
-  ): Promise<Outcome> {
-    const { db, client } = this.deps;
-    const kind = item.kind as Exclude<QueueKind, 'close'>;
+  ): Promise<Outcome | Claimed> {
+    const { db } = this.deps;
+    const client = this.deps.client;
+    const kind = item.kind as SendKind;
     const windows = cfg.limits.windows;
     const defer = (to: DateTime, reason: string): Outcome => {
       postponeItem(db, item.id, to);
@@ -525,7 +560,7 @@ export class SendLoop {
       return defer(now.plus({ minutes: UNVERIFIED_RETRY_MIN }), `compose-failed: ${message(err)}`);
     }
 
-    // Step 4: the claim. Nothing is sent unless "invio in corso" + the planned Message-ID are in Jira.
+    // Step 4a: the local claim. From here on every other send decision sees this send in send_log.
     const sentAt = iso(now);
     const logRow = db
       .insert(sendLog)
@@ -542,11 +577,22 @@ export class SendLoop {
       })
       .returning({ id: sendLog.id })
       .get();
+    return { item, cfg, mb, lead, kind, raw, messageId, password, subject, text, sentAt, logRowId: logRow.id };
+  }
+
+  /** Steps 4b-8: the claim in Jira, SMTP and the bookkeeping. Runs outside the send lock. */
+  private async deliver(claim: Claimed, now: DateTime, result: TickResult): Promise<Outcome> {
+    const { db, client } = this.deps;
+    const { item, cfg, mb, lead, kind, raw, messageId, password, subject, text, sentAt } = claim;
+    const logRow = { id: claim.logRowId };
+
+    // Step 4b: nothing is sent unless "invio in corso" + the planned Message-ID are in Jira.
     try {
       await setLeadStatus(client, cfg, lead.issueKey, 'invio in corso', { threadIds: [...lead.threadIds, messageId] }, db);
     } catch (err) {
       db.delete(sendLog).where(eq(sendLog.id, logRow.id)).run();
-      return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), `claim-failed: ${message(err)}`);
+      postponeItem(db, item.id, now.plus({ minutes: CLAIM_RETRY_MIN }));
+      return this.skip(result, item, `claim-failed: ${message(err)}`);
     }
     setItemState(db, item.id, 'claimed');
     this.gaps.delete(mb.settings.address);

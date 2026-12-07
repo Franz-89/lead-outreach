@@ -109,6 +109,11 @@ export class Runtime implements SpaceControl {
   private inboxChain: Promise<unknown> = Promise.resolve();
   /** Serialises lease work: renewal, activation, explicit take and hand-over never interleave. */
   private leaseChain: Promise<unknown> = Promise.resolve();
+  /**
+   * Serialises the send decisions of every space (gate check to claim insert): spaces sharing a mailbox or a
+   * recipient cannot both pass the gap, the caps or the same-day rule before either claimed.
+   */
+  private sendChain: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly opts: RuntimeOptions) {
     this.scheduler = opts.scheduler ?? realScheduler;
@@ -209,6 +214,12 @@ export class Runtime implements SpaceControl {
       () => undefined,
     ).finally(() => this.inflight.delete(done));
     this.inflight.add(done);
+    return run;
+  }
+
+  private sendSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.sendChain.then(fn, fn);
+    this.sendChain = run.catch(() => undefined);
     return run;
   }
 
@@ -448,6 +459,7 @@ ${token}` : '';
       languageReady: makeLanguageGate({ jobs: this.jobs, store, client, now: () => this.now().toJSDate() }),
       optOutLine: (spaceKey, lang) => readOptOut(client, spaceKey, lang),
       events: this.events,
+      sendLock: (fn) => this.sendSerial(fn),
     });
     return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined };
   }

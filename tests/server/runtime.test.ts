@@ -1,4 +1,5 @@
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
+import { DateTime } from 'luxon';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ZodType } from 'zod';
 import type { LocalSettings } from '../../src/server/config/local-settings.js';
@@ -10,8 +11,8 @@ import { EVENT_PRUNE_INTERVAL_MS, Runtime, SEND_INTERVAL_MS, SYNC_INTERVAL_MS, t
 import { RENEW_INTERVAL_MS } from '../../src/server/scheduler/lease.js';
 import { INBOX_INTERVAL_MS } from '../../src/server/conversations/inbox-loop.js';
 import { DNS_INTERVAL_MS, type Scheduler } from '../../src/server/health/loop.js';
-import { fieldMap, BASE, installJira, MAILBOX, server, testConfig, type Fake } from './api/harness.js';
-import { fakeResolver } from './health/fake-resolver.js';
+import { draftOf, fieldMap, BASE, installJira, MAILBOX, server, testConfig, type Fake } from './api/harness.js';
+import { fakeResolver, type FakeZone } from './health/fake-resolver.js';
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
@@ -496,5 +497,59 @@ describe('Runtime events', () => {
 
     await r.runtime.stop();
     expect(r.scheduler.active(EVENT_PRUNE_INTERVAL_MS)).toEqual([]);
+  });
+});
+
+/** DNS where the sending domain passes the preflight and the leads' domains have an MX. */
+const SENDING_ZONE: FakeZone = {
+  mx: {
+    'example.com': [{ exchange: 'mx00.ionos.it', priority: 10 }],
+    'uno.example': [{ exchange: 'mx.uno.example', priority: 10 }],
+    'due.example': [{ exchange: 'mx.due.example', priority: 10 }],
+  },
+  txt: {
+    'example.com': [['v=spf1 include:_spf-eu.ionos.com ~all']],
+    's1-ionos._domainkey.example.com': [['v=DKIM1; k=rsa; p=ABCDEF']],
+    '_dmarc.example.com': [['v=DMARC1; p=none']],
+  },
+};
+/** Tuesday 10:00 in Rome: inside the morning window. */
+const IN_WINDOW = DateTime.fromISO('2026-12-01T10:00:00', { zone: 'Europe/Rome' });
+
+describe('Runtime: two spaces sharing one mailbox', () => {
+  it('their send loops never pass the gate at the same time: one send per gap from the shared mailbox', async () => {
+    const sends: string[] = [];
+    const r = rig({
+      extra: {
+        now: () => IN_WINDOW,
+        resolver: fakeResolver(SENDING_ZONE),
+        smtp: { verify: async () => 'ok', send: async (_m: unknown, _p: string, _raw: Buffer, env: { to: string }) => void sends.push(env.to) } as never,
+      },
+    });
+    // A second space, XX, sends from the same mailbox as LO.
+    const xxConfig = r.fake.addIssue('XX', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
+    xxConfig.properties.set('lead-outreach.config', testConfig({ spaceKey: 'XX' }));
+    // One approved reply waiting in each space.
+    for (const [project, email] of [['LO', 'anna@uno.example'], ['XX', 'bruno@due.example']] as const) {
+      const lead = r.fake.addIssue(project, 'lead', []);
+      lead.fields = { [fieldMap.email]: email, [fieldMap.outreachStatus]: { value: 'da approvare' } };
+      lead.properties.set('lead-outreach.draft', draftOf({ approved: true }));
+    }
+    await r.runtime.start();
+    await r.runtime.idle();
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(2);
+
+    // Jira answers slowly: without a shared lock both loops would pass the gap check before either claimed.
+    server.use(
+      http.get(`${BASE}/rest/api/3/issue/:key`, async ({ params }) => {
+        await delay(30);
+        const issue = r.fake.find(String(params.key));
+        return issue ? HttpResponse.json({ key: issue.key, id: issue.id, fields: issue.fields }) : new HttpResponse(null, { status: 404 });
+      }),
+    );
+    for (const h of r.scheduler.active(SEND_INTERVAL_MS)) h.fn();
+    await r.runtime.idle();
+    expect(sends).toHaveLength(1);
+    await r.runtime.stop();
   });
 });
