@@ -220,7 +220,8 @@ export async function classifyInbound(
 
   if (!inReplyTo) {
     // The List-Unsubscribe mailto of our emails starts a new message: it has no In-Reply-To or References.
-    if (isUnsubscribe && sender && !isAutoReply(parsed)) {
+    // Mail clients may mark this generated message as auto-submitted: the exact subject is the guard.
+    if (isUnsubscribe && sender) {
       return { kind: 'unsubscribe-request', from: sender, messageId, subject, text: trimQuotedText(text) };
     }
     return { kind: 'ignored' };

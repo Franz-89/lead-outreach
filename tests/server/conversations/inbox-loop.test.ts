@@ -383,6 +383,15 @@ describe('InboxLoop', () => {
     expect(h.db.select().from(inboundLog).get()).toMatchObject({ kind: 'unsubscribe', issueKey: h.issue.key });
   });
 
+  it('a List-Unsubscribe mailto message carrying Auto-Submitted still unsubscribes the lead', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: Buffer.from(fixture('unsubscribe-mailto.eml').toString('utf8').replace('Subject:', 'Auto-Submitted: auto-generated\nSubject:')) }];
+    const res = await h.loop.tick();
+    expect(status(h)).toBe('disiscritto');
+    expect((await readExclusions(client, 'LO')).map((e) => [e.address, e.reason])).toEqual([['mario@example.it', 'unsubscribe']]);
+    expect(res.processed).toEqual([{ mailbox: MAILBOX, uid: 1, kind: 'unsubscribe', issueKey: h.issue.key }]);
+  });
+
   it('a List-Unsubscribe mailto message from an unknown address still excludes it in every held space of the mailbox', async () => {
     const h = harness();
     const raw = Buffer.from(fixture('unsubscribe-mailto.eml').toString('utf8').replace(/mario@example\.it/g, 'colleague@other.example'));

@@ -62,6 +62,16 @@ describe('classifyInbound', () => {
     expect(await classifyInbound(fixture('unsubscribe-mailto.eml'), ours, { unsubscribeSubject: 'Cancella' })).toEqual({ kind: 'ignored' });
   });
 
+  it('an unsubscribe mailto message carrying Auto-Submitted is still an unsubscribe request', async () => {
+    const raw = Buffer.from(fixture('unsubscribe-mailto.eml').toString('utf8').replace('Subject:', 'Auto-Submitted: auto-generated\nSubject:'));
+    expect(await classifyInbound(raw, ours, { unsubscribeSubject: 'Disiscrizione' })).toMatchObject({ kind: 'unsubscribe-request', from: 'mario@example.it' });
+  });
+
+  it('an out-of-office message without In-Reply-To and another subject stays ignored', async () => {
+    const raw = Buffer.from(fixture('unsubscribe-mailto.eml').toString('utf8').replace('Subject: Disiscrizione', 'Auto-Submitted: auto-replied\nSubject: Fuori sede'));
+    expect(await classifyInbound(raw, ours, { unsubscribeSubject: 'Disiscrizione' })).toEqual({ kind: 'ignored' });
+  });
+
   it('cuts at English and Outlook-style separators and caps at 12000 chars', async () => {
     const mk = (body: string): Buffer =>
       Buffer.from(
