@@ -204,6 +204,8 @@ export async function finalizeSent(
 export class SendLoop {
   private readonly rng: () => number;
   private running = false;
+  /** Rebuilds asked for while a tick (or rebuild) was running: they run right after it, still exclusive. */
+  private pendingRebuild: { now: DateTime; waiters: ((n: number) => void)[] } | undefined;
   /** Content of sent emails whose Jira activity comment failed, for the retry. */
   private readonly pendingActivity = new Map<string, { subject: string; text: string }>();
   private readonly gaps = new Map<string, number>();
@@ -214,8 +216,19 @@ export class SendLoop {
     for (const s of deps.spaces) this.spaces.set(s.cfg.spaceKey, s);
   }
 
-  /** Rebuilds the queue from the lead cache and the approved drafts of every space this loop serves. */
+  /**
+   * Rebuilds the queue from the lead cache and the approved drafts of every space this loop serves. When a tick is
+   * running the rebuild is not dropped: it runs right after the tick and the promise resolves then.
+   */
   async rebuild(now: DateTime): Promise<number> {
+    if (this.running) {
+      return new Promise<number>((resolve) => {
+        const pending = this.pendingRebuild ?? { now, waiters: [] };
+        if (now > pending.now) pending.now = now;
+        pending.waiters.push(resolve);
+        this.pendingRebuild = pending;
+      });
+    }
     return (await this.exclusive(() => this.doRebuild(now))) ?? 0;
   }
 
@@ -226,7 +239,23 @@ export class SendLoop {
     try {
       return await fn();
     } finally {
+      await this.runPendingRebuild();
       this.running = false;
+    }
+  }
+
+  /** The rebuild requested during the run that just ended; a failure resolves its callers with 0. */
+  private async runPendingRebuild(): Promise<void> {
+    while (this.pendingRebuild) {
+      const { now, waiters } = this.pendingRebuild;
+      this.pendingRebuild = undefined;
+      let n = 0;
+      try {
+        n = await this.doRebuild(now);
+      } catch {
+        // the next sync or tick rebuilds again
+      }
+      for (const resolve of waiters) resolve(n);
     }
   }
 

@@ -754,6 +754,28 @@ describe('re-entrancy', () => {
   });
 });
 
+describe('rebuild requested during a tick', () => {
+  it('runs right after the tick, so a lead added meanwhile is queued', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    h.smtp.send.mockImplementationOnce(async () => {
+      await gate;
+    });
+    const tick = h.loop.tick(T0);
+    await vi.waitFor(() => expect(h.smtp.send).toHaveBeenCalled());
+    // Meanwhile a sync brings a new lead and asks for a rebuild.
+    h.jira.addLead('LO-2', 'b@b.example', 'da contattare');
+    h.db.insert(leadsCache).values({ issueKey: 'LO-2', spaceKey: 'LO', email: 'b@b.example', outreachStatus: 'da contattare', updatedAt: T0.toUTC().toISO()! }).run();
+    const rebuilt = h.loop.rebuild(T0);
+    release();
+    await tick;
+    expect(await rebuilt).toBeGreaterThan(0);
+    expect(pending(h, 'LO-2')?.state).toBe('pending');
+  });
+});
+
 describe('finalization after a send', () => {
   it('retries step 8 on the next tick without a second SMTP call or a duplicate comment', async () => {
     const h = harness();
