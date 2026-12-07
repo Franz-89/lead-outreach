@@ -302,16 +302,16 @@
 
   Tutte le date sono in `Europe/Rome`.
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - `addBusinessDays(ven 2026-12-04, 4)` = ven 2026-12-11 (lun 7, mar 8 Immacolata saltato, mer 9, gio 10, ven 11);
   - `isBusinessDay(2026-12-25) === false`;
   - `nextWindowStart(lun 12:30)` = lun 14:30;
   - `nextWindowStart(ven 18:00)` = lun 09:00;
   - `isInWindow` al cambio dell'ora legale (2027-03-29 09:00 Europe/Rome) è `true`
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare con luxon e date-holidays
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: business-day calendar for scheduling`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare con luxon e date-holidays
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: business-day calendar for scheduling`
 
 ### Task 4.2: Limiti e riscaldamento
 
