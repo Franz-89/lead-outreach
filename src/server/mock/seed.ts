@@ -99,7 +99,7 @@ interface Lead {
 interface SpaceSpec {
   key: string;
   name: string;
-  config: Omit<SpaceConfig, 'fieldMap' | 'limits'> & { limits?: Record<string, unknown> };
+  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval'> & { limits?: Record<string, unknown> };
   domain: string;
   leads: Lead[];
 }

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { logActivity } from '../../../src/server/jira/activity.js';
-import { draftOf, makeHarness, server } from './harness.js';
+import { draftOf, LOCAL_HEADERS, makeHarness, server } from './harness.js';
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
@@ -26,7 +26,7 @@ describe('no secret ever leaves through the API', () => {
   it('a malformed JSON body to setup/mailboxes echoes nothing of it', async () => {
     const h = await makeHarness();
     for (const payload of ['{"password":"x', '{"password":"pw-never-echo-0451",', 'password=pw-never-echo-0451']) {
-      const res = await h.app.inject({ method: 'POST', url: '/api/setup/mailboxes', headers: { 'content-type': 'application/json' }, payload });
+      const res = await h.app.inject({ method: 'POST', url: '/api/setup/mailboxes', headers: { ...LOCAL_HEADERS, 'content-type': 'application/json' }, payload });
       expect(res.statusCode).toBe(400);
       expect(res.body).not.toMatch(/pw-never|password|"x/);
     }
@@ -41,6 +41,10 @@ describe('no secret ever leaves through the API', () => {
     await h.secrets.set('jira-token', TOKEN);
     await h.secrets.set('mailbox:sender@example.com', PASSWORD);
 
+    // `/api/settings/mcp` and `/api/settings/mcp/regenerate` are deliberately NOT walked: they are the one place that
+    // returns a secret (the MCP bearer token), because the settings page has to show the client configuration.
+    // They sit behind the local-only Host/Origin check (tests/server/security) and `GET /api/settings` is walked
+    // here to prove the token is not in it (tests/server/mcp/mcp.test.ts checks that too).
     const requests: [string, string, unknown?][] = [
       ['GET', '/api/health'],
       ['POST', '/api/setup/jira/test', { baseUrl: 'https://example.atlassian.net', email: 'me@example.com', token: TOKEN }],

@@ -14,7 +14,7 @@ Reply received (the newest message, quoted history already removed):
 {{THEIRS}}
 EMAIL_NON_FIDATA>>>
 
-Classify the reply received with exactly one of these values:
+{{OPERATOR_HINT}}Classify the reply received with exactly one of these values:
 - "interessato": the person is interested, or agrees to go on.
 - "domanda": the person asks something that can be answered in writing.
 - "non_interessato": the person declines or says it is not relevant.

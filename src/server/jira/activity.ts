@@ -11,6 +11,8 @@ export interface ActivityInput {
   body: string;
   messageId: string;
   note?: string;
+  /** Replaces the default heading ("Inviata" / "Ricevuta") for an entry that is neither. Always starts with `[Lead Outreach]`. */
+  heading?: string;
 }
 
 export const activityEntrySchema = z.object({
@@ -37,7 +39,7 @@ export async function logActivity(client: JiraClient, issueKey: string, entry: A
     subject: entry.subject,
     ...(entry.note !== undefined ? { note: entry.note } : {}),
   };
-  const heading = entry.direction === 'out' ? '[Lead Outreach] Inviata' : '[Lead Outreach] Ricevuta';
+  const heading = entry.heading ?? (entry.direction === 'out' ? '[Lead Outreach] Inviata' : '[Lead Outreach] Ricevuta');
   const body = adfDoc([
     adfHeading(heading),
     adfParagraph(`Oggetto: ${entry.subject}`),

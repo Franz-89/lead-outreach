@@ -82,6 +82,69 @@ export async function approveDrafts(deps: ApiDeps, issueKeys: string[]) {
   return { approved: results.filter((r) => r.ok).length, results, sendsFromThisPc };
 }
 
+export interface DraftEdit {
+  subject?: string;
+  body: string;
+}
+
+/** Replaces the text of a draft of a lead in `da approvare`. An edited text is a new text: it must be approved again. */
+export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEdit) {
+  const { status, client } = await liveStatus(deps, issueKey);
+  if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può modificare`);
+  const draft = await readDraft(client, issueKey);
+  if (!draft) throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');
+  const next: ReplyDraft = { ...draft, ...(edit.subject ? { subject: edit.subject } : {}), body: edit.body, approved: false };
+  await saveDraft(client, issueKey, next);
+  return { draft: view(next) };
+}
+
+/**
+ * Asks the AI for a new draft of the last received reply. `operatorHint` (a person's instruction, capped by the
+ * caller) goes to the AI outside the untrusted email block.
+ */
+export async function regenerateDraft(deps: ApiDeps, issueKey: string, operatorHint?: string) {
+  const { cfg, status, client } = await liveStatus(deps, issueKey);
+  if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può rigenerare`);
+  const draft = await readDraft(client, issueKey);
+  if (!draft) throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');
+
+  // The received text is only stored in the Jira activity comment (cut to 5000 characters).
+  const thread = await readActivityWithText(client, issueKey);
+  const inbound = [...thread].reverse().find((e) => e.direction === 'in' && e.text !== '');
+  if (!inbound) {
+    throw new HttpError(409, 'inbound-not-recoverable', 'Il testo della risposta ricevuta non è disponibile in Jira: impossibile rigenerare la bozza');
+  }
+  const ours = thread
+    .filter((e) => e.direction === 'out' && e.messageId !== 'n/a' && e.note === undefined && e.text !== '')
+    .slice(-MAX_OUR_TEXTS)
+    .map((e) => e.text);
+  const language = detectReplyLanguage(inbound.text, draft.language);
+  let analysis;
+  try {
+    analysis = await analyzeReply(
+      deps.ai,
+      { ours, theirs: inbound.text },
+      { company: cfg.company, offer: cfg.offer, language, ...(operatorHint ? { operatorHint } : {}) },
+    );
+  } catch (err) {
+    throw new HttpError(502, 'ai-failed', err instanceof Error ? err.message : 'AI error');
+  }
+  if (!analysis.bozza) {
+    throw new HttpError(409, 'no-draft-generated', `L'IA ha classificato la risposta come «${analysis.classificazione}» e non ha scritto una bozza`);
+  }
+  // As in the inbox loop, the signature is added here and never by the AI.
+  const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === draft.mailbox.toLowerCase());
+  const signature = sender ? `${sender.displayName}
+${cfg.company}` : cfg.company;
+  const body = `${analysis.bozza}
+
+${signature}`;
+  if (body.length > MAX_BODY_CHARS) throw new HttpError(409, 'draft-too-long', 'La bozza generata è troppo lunga');
+  const next: ReplyDraft = { ...draft, body, language, approved: false, createdAt: nowOf(deps).toISOString() };
+  await saveDraft(client, issueKey, next);
+  return { draft: view(next), classificazione: analysis.classificazione };
+}
+
 export const draftRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
@@ -90,15 +153,7 @@ export const draftRoutes =
 
     app.put('/drafts/:issueKey', async (req) => {
       const { issueKey } = parse(issueKeyParams, req.params);
-      const edit = parse(editBody, req.body);
-      const { status, client } = await liveStatus(deps, issueKey);
-      if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può modificare`);
-      const draft = await readDraft(client, issueKey);
-      if (!draft) throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');
-      // An edited text is a new text: it must be approved again.
-      const next: ReplyDraft = { ...draft, ...(edit.subject ? { subject: edit.subject } : {}), body: edit.body, approved: false };
-      await saveDraft(client, issueKey, next);
-      return { draft: view(next) };
+      return updateDraft(deps, issueKey, parse(editBody, req.body));
     });
 
     app.post('/drafts/:issueKey/discard', async (req) => {
@@ -124,38 +179,6 @@ export const draftRoutes =
 
     app.post('/drafts/:issueKey/regenerate', async (req) => {
       const { issueKey } = parse(issueKeyParams, req.params);
-      const { cfg, status, client } = await liveStatus(deps, issueKey);
-      if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può rigenerare`);
-      const draft = await readDraft(client, issueKey);
-      if (!draft) throw new HttpError(404, 'no-draft', 'Nessuna bozza per questo lead');
-
-      // The received text is only stored in the Jira activity comment (cut to 5000 characters).
-      const thread = await readActivityWithText(client, issueKey);
-      const inbound = [...thread].reverse().find((e) => e.direction === 'in' && e.text !== '');
-      if (!inbound) {
-        throw new HttpError(409, 'inbound-not-recoverable', 'Il testo della risposta ricevuta non è disponibile in Jira: impossibile rigenerare la bozza');
-      }
-      const ours = thread
-        .filter((e) => e.direction === 'out' && e.messageId !== 'n/a' && e.note === undefined && e.text !== '')
-        .slice(-MAX_OUR_TEXTS)
-        .map((e) => e.text);
-      const language = detectReplyLanguage(inbound.text, draft.language);
-      let analysis;
-      try {
-        analysis = await analyzeReply(deps.ai, { ours, theirs: inbound.text }, { company: cfg.company, offer: cfg.offer, language });
-      } catch (err) {
-        throw new HttpError(502, 'ai-failed', err instanceof Error ? err.message : 'AI error');
-      }
-      if (!analysis.bozza) {
-        throw new HttpError(409, 'no-draft-generated', `L'IA ha classificato la risposta come «${analysis.classificazione}» e non ha scritto una bozza`);
-      }
-      // As in the inbox loop, the signature is added here and never by the AI.
-      const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === draft.mailbox.toLowerCase());
-      const signature = sender ? `${sender.displayName}\n${cfg.company}` : cfg.company;
-      const body = `${analysis.bozza}\n\n${signature}`;
-      if (body.length > MAX_BODY_CHARS) throw new HttpError(409, 'draft-too-long', 'La bozza generata è troppo lunga');
-      const next: ReplyDraft = { ...draft, body, language, approved: false, createdAt: nowOf(deps).toISOString() };
-      await saveDraft(client, issueKey, next);
-      return { draft: view(next), classificazione: analysis.classificazione };
+      return regenerateDraft(deps, issueKey);
     });
   };

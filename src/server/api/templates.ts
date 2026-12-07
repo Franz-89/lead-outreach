@@ -1,14 +1,15 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { generateTemplates } from '../ai/template-gen.js';
-import { TEMPLATE_KINDS, templateSchema } from '../../shared/schemas.js';
+import { TEMPLATE_KINDS, templateSchema, type TemplateKind } from '../../shared/schemas.js';
 import { TemplateStore } from '../templates/store.js';
 import { withKeyedLock } from '../util/keyed-mutex.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams } from './errors.js';
 import { requireConfig } from './leads.js';
 
-const language = z.string().regex(/^[a-z]{2}$/);
+export const languageCode = z.string().regex(/^[a-z]{2}$/);
+const language = languageCode;
 const listQuery = z.object({ lang: language.optional(), kind: z.enum(TEMPLATE_KINDS).optional() });
 const saveBody = z.strictObject({ language, templates: z.array(templateSchema).max(2000) });
 const generateBody = z.strictObject({
@@ -21,19 +22,23 @@ const generateBody = z.strictObject({
 });
 const jobParams = z.object({ id: z.coerce.number().int().positive() });
 
+/** The templates of a space for one language (default: the space's) and kind (default: all three). */
+export async function listTemplates(deps: ApiDeps, spaceKey: string, query: { lang?: string | undefined; kind?: TemplateKind | undefined } = {}) {
+  const client = deps.jira();
+  const cfg = await requireConfig(client, spaceKey);
+  const store = new TemplateStore(client);
+  const lang = query.lang ?? cfg.defaultLanguage;
+  const kinds = query.kind ? [query.kind] : TEMPLATE_KINDS;
+  const templates = (await Promise.all(kinds.map((kind) => store.list(spaceKey, lang, kind)))).flat();
+  return { spaceKey, language: lang, languages: await store.languages(spaceKey), templates };
+}
+
 export const templateRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
     app.get('/spaces/:key/templates', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);
-      const query = parse(listQuery, req.query);
-      const client = deps.jira();
-      const cfg = await requireConfig(client, key);
-      const store = new TemplateStore(client);
-      const lang = query.lang ?? cfg.defaultLanguage;
-      const kinds = query.kind ? [query.kind] : TEMPLATE_KINDS;
-      const templates = (await Promise.all(kinds.map((kind) => store.list(key, lang, kind)))).flat();
-      return { spaceKey: key, language: lang, languages: await store.languages(key), templates };
+      return listTemplates(deps, key, parse(listQuery, req.query));
     });
 
     /** Replaces all the templates of one language (including the removal of the ones left out). */

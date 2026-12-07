@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { readSpaceConfig } from '../../../src/server/jira/space-config.js';
-import { makeHarness, server } from './harness.js';
+import { LOCAL_HEADERS, makeHarness, server } from './harness.js';
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
@@ -131,7 +131,7 @@ describe('setup routes', () => {
 
     it('a malformed JSON body never echoes any part of the body', async () => {
       const h = await makeHarness();
-      const res = await h.app.inject({ method: 'POST', url: '/api/setup/mailboxes', headers: { 'content-type': 'application/json' }, payload: '{"password":"p4ss-w0rd-secret",' });
+      const res = await h.app.inject({ method: 'POST', url: '/api/setup/mailboxes', headers: { ...LOCAL_HEADERS, 'content-type': 'application/json' }, payload: '{"password":"p4ss-w0rd-secret",' });
       expect(res.statusCode).toBe(400);
       expect(res.body).not.toContain('p4ss');
     });

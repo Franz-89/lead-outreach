@@ -6,6 +6,9 @@
   "engines": {
     "node": ">=22"
   },
+  "bin": {
+    "lead-outreach-mcp": "bin/lead-outreach-mcp.ts"
+  },
   "scripts": {
     "dev:mock": "cross-env MOCK=1 concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",
     "dev": "concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",
@@ -19,6 +22,7 @@
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@napi-rs/keyring": "^2.1.2",
     "better-sqlite3": "^13.2.0",
     "date-holidays": "^4.0.1",

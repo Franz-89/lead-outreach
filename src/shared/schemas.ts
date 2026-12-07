@@ -70,6 +70,11 @@ export const spaceConfigSchema = z.object({
   mailbox: z.email(),
   defaultLanguage: z.string().regex(/^[a-z]{2}$/),
   autoMode: z.boolean().default(false),
+  /**
+   * Lets an external AI (MCP) approve drafts of this space. Off by default: approving sends the email, so it
+   * removes the human approval. Never settable through MCP; only from the settings page.
+   */
+  allowExternalApproval: z.boolean().default(false),
   limits: limitsSchema.default(() => limitsSchema.parse({})),
   fieldMap: fieldMapSchema,
   skipRoleAddresses: z.boolean().default(true),

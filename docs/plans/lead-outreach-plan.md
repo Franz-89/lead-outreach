@@ -725,7 +725,7 @@ Spec §13-bis.
 - Ogni azione chiama `logActivity` con `note: 'via IA esterna (MCP)'`.
 - `local-only`: la richiesta è rifiutata con 403 se `Host` non è `127.0.0.1:{porta}` né `localhost:{porta}`, oppure se `Origin` è presente e diverso dall'origine dell'interfaccia.
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - `/mcp` senza token → 401;
   - con token valido, `tools/list` contiene i 14 strumenti;
   - `approve_drafts` con `allowExternalApproval: false` → errore e nessuna bozza approvata;
@@ -736,9 +736,9 @@ Spec §13-bis.
   - `Host: attacker.test:4780` → 403;
   - `Host: 127.0.0.1:4780` senza `Origin` → 200
 - [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO. Verifica manuale: collegare Claude Code con `claude mcp add --transport http lead-outreach http://127.0.0.1:4780/mcp --header "Authorization: Bearer …"` e chiedergli di elencare le conversazioni da approvare
-- [ ] **Passo 5:** commit `feat: local mcp server for desktop ai clients`
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO. Verifica manuale: collegare Claude Code con `claude mcp add --transport http lead-outreach http://127.0.0.1:4780/mcp --header "Authorization: Bearer …"` e chiedergli di elencare le conversazioni da approvare
+- [x] **Passo 5:** commit `feat: local mcp server for desktop ai clients`
 
 ## Fase 9 — Collaudo e consegna
 

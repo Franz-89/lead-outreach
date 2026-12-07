@@ -2,6 +2,7 @@ import { tmpdir } from 'node:os';
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../../src/server/app.js';
 import { createMockApp, mockRequested, type MockApp } from '../../src/server/mock/index.js';
+import { LOCAL_HEADERS } from './api/harness.js';
 
 describe('mock mode switch', () => {
   it('is off unless MOCK=1, and only from the environment', () => {
@@ -32,7 +33,7 @@ describe('mock app', () => {
     expect(process.env.LEAD_OUTREACH_DATA_DIR).toBe(mock.dir);
 
     const app = await buildApp(mock.deps);
-    const get = async (url: string) => (await app.inject({ method: 'GET', url })).json();
+    const get = async (url: string) => (await app.inject({ method: 'GET', url, headers: LOCAL_HEADERS })).json();
     expect((await get('/api/health')).mock).toBe(true);
 
     const { spaces } = await get('/api/spaces');
@@ -52,7 +53,7 @@ describe('mock app', () => {
     expect(failed).toMatchObject({ state: 'failed', error: 'nessun template di partenza' });
 
     // Approving one draft in the mock changes the queue, and sends nothing.
-    const approve = await app.inject({ method: 'POST', url: '/api/drafts/approve', payload: { issueKeys: ['HCASA-2'] } });
+    const approve = await app.inject({ method: 'POST', url: '/api/drafts/approve', headers: LOCAL_HEADERS, payload: { issueKeys: ['HCASA-2'] } });
     expect(approve.json().results).toEqual([{ issueKey: 'HCASA-2', ok: true }]);
     expect((await get('/api/spaces/HCASA/queue')).items.some((i: { issueKey: string; kind: string }) => i.issueKey === 'HCASA-2' && i.kind === 'reply')).toBe(true);
     await app.close();
@@ -68,10 +69,10 @@ describe('mock app', () => {
     try {
       mock ??= await createMockApp();
       const app = await buildApp(mock.deps);
-      const created = await app.inject({ method: 'POST', url: '/api/webhooks', payload: { url: 'https://hooks.example.test/in', secret: 'mock-secret-0451', events: ['draft.created'] } });
+      const created = await app.inject({ method: 'POST', url: '/api/webhooks', headers: LOCAL_HEADERS, payload: { url: 'https://hooks.example.test/in', secret: 'mock-secret-0451', events: ['draft.created'] } });
       expect(created.statusCode).toBe(201);
       const id = created.json().webhook.id as string;
-      const test = await app.inject({ method: 'POST', url: `/api/webhooks/${id}/test` });
+      const test = await app.inject({ method: 'POST', url: `/api/webhooks/${id}/test`, headers: LOCAL_HEADERS });
       expect(test.json()).toEqual({ ok: true, status: 200 });
       expect(real).toBe(0);
     } finally {

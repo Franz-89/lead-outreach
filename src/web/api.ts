@@ -170,6 +170,12 @@ export interface LocalSettingsView {
   mailboxes: { address: string; displayName: string; smtpHost: string; smtpPort: number; imapHost: string; imapPort: number; firstUseDate: string; credentialsStored: boolean }[];
 }
 
+export interface McpView {
+  token: string;
+  url: string;
+  approvalNote: string;
+}
+
 export interface SetupPlan {
   spaceKey: string;
   create: { key: string; name: string; type: string }[];
@@ -230,6 +236,10 @@ export const api = {
 
   settings: () => call<LocalSettingsView>('GET', '/api/settings'),
   setAi: (provider: 'claude' | 'codex') => call<{ ai: { provider: string } }>('PUT', '/api/settings/ai', { provider }),
+
+  /** The MCP token for the client snippets; the only call that returns it. */
+  mcp: () => call<McpView>('GET', '/api/settings/mcp'),
+  regenerateMcp: () => call<McpView>('POST', '/api/settings/mcp/regenerate'),
 
   webhooks: () => call<{ webhooks: WebhookView[]; eventTypes: string[] }>('GET', '/api/webhooks'),
   addWebhook: (b: { url: string; secret: string; events: string[]; enabled?: boolean }) => call<{ webhook: WebhookView }>('POST', '/api/webhooks', b),

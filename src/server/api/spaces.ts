@@ -12,6 +12,7 @@ const configPatch = z.strictObject({
   mailbox: z.email().optional(),
   defaultLanguage: z.string().regex(/^[a-z]{2}$/).optional(),
   autoMode: z.boolean().optional(),
+  allowExternalApproval: z.boolean().optional(),
   skipRoleAddresses: z.boolean().optional(),
   offer: z.string().optional(),
   /** Values are checked by `spaceConfigSchema` after merging (hard cap at most 40, windows, ...). */
@@ -39,37 +40,41 @@ const checkedConfig = spaceConfigSchema.refine((c) => c.limits.dailyCap <= c.lim
 const defined = <T extends object>(o: T | undefined): Partial<T> =>
   Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined)) as Partial<T>;
 
+/** Every space of the Jira site, with its configuration summary and the state of this PC when it is configured. */
+export async function listSpaces(deps: ApiDeps) {
+  const client = deps.jira();
+  const spaces = [];
+  for (const space of await client.listSpaces()) {
+    const entry: Record<string, unknown> = { key: space.key, name: space.name, configured: false };
+    try {
+      const cfg = await readSpaceConfig(client, space.key);
+      if (cfg) {
+        const state = await deps.runtime.state(space.key);
+        Object.assign(entry, {
+          configured: true,
+          company: cfg.company,
+          mailbox: cfg.mailbox,
+          autoMode: cfg.autoMode,
+          allowExternalApproval: cfg.allowExternalApproval,
+          paused: state.paused,
+          heldByThisPc: state.heldByThisPc,
+          handedOver: state.handedOver ?? false,
+          leaseHolder: state.lease ? { machineName: state.lease.machineName, expiresAt: state.lease.expiresAt } : null,
+        });
+      }
+    } catch (err) {
+      // One broken space must not hide the others.
+      entry.error = err instanceof Error ? err.message : 'errore sconosciuto';
+    }
+    spaces.push(entry);
+  }
+  return { spaces };
+}
+
 export const spaceRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
-    app.get('/spaces', async () => {
-      const client = deps.jira();
-      const spaces = [];
-      for (const space of await client.listSpaces()) {
-        const entry: Record<string, unknown> = { key: space.key, name: space.name, configured: false };
-        try {
-          const cfg = await readSpaceConfig(client, space.key);
-          if (cfg) {
-            const state = await deps.runtime.state(space.key);
-            Object.assign(entry, {
-              configured: true,
-              company: cfg.company,
-              mailbox: cfg.mailbox,
-              autoMode: cfg.autoMode,
-              paused: state.paused,
-              heldByThisPc: state.heldByThisPc,
-              handedOver: state.handedOver ?? false,
-              leaseHolder: state.lease ? { machineName: state.lease.machineName, expiresAt: state.lease.expiresAt } : null,
-            });
-          }
-        } catch (err) {
-          // One broken space must not hide the others.
-          entry.error = err instanceof Error ? err.message : 'errore sconosciuto';
-        }
-        spaces.push(entry);
-      }
-      return { spaces };
-    });
+    app.get('/spaces', async () => listSpaces(deps));
 
     app.get('/spaces/:key/config', async (req) => {
       const { key } = parse(spaceKeyParams, req.params);

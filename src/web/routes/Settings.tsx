@@ -5,6 +5,7 @@ import { Dialog } from '../components/Dialog';
 import { leaseView } from '../components/lease';
 import { Loaded } from '../components/Loaded';
 import { Notice } from '../components/Notice';
+import { McpConnect } from '../components/McpConnect';
 import { Webhooks } from '../components/Webhooks';
 import { useSpaces } from '../components/spaces';
 import { errorText, fmtDateTime, languageName } from '../format';
@@ -31,6 +32,7 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
         {(cfg) => (
           <>
             <AutoMode cfg={cfg} onSaved={(c) => { config.set(c); shell.reload(); }} />
+            <ExternalApproval cfg={cfg} onSaved={(c) => config.set(c)} />
             <LeaseSection spaceKey={spaceKey} space={space} onChanged={refresh} />
             <Limits cfg={cfg} onSaved={(c) => config.set(c)} />
             <Company cfg={cfg} onSaved={(c) => { config.set(c); shell.reload(); }} />
@@ -40,6 +42,7 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
       <Loaded state={settings} what="le impostazioni di questo PC">
         {(s) => <ThisPc settings={s} onChanged={settings.reload} />}
       </Loaded>
+      <McpConnect />
       <Webhooks />
     </div>
   );
@@ -108,6 +111,78 @@ function AutoMode({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig
           <li>Le risposte che richiedono una persona (richiede_persona) non vengono mai inviate: restano da gestire a mano.</li>
           <li>Le risposte in una lingua senza elenco di parole di sicurezza non partono in automatico.</li>
           <li>Puoi spegnerla in qualsiasi momento, senza conferma. Le email già inviate non si possono richiamare.</li>
+        </ul>
+      </Dialog>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ approval by an external AI
+
+function ExternalApproval({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  async function set(allowExternalApproval: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.saveConfig(cfg.spaceKey, { allowExternalApproval }));
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+      setAsking(false);
+    }
+  }
+
+  return (
+    <section className="panel panel-pad stack" aria-labelledby="ext-title">
+      <h2 id="ext-title">Approvazione da IA esterna</h2>
+      <label className="switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={cfg.allowExternalApproval}
+          disabled={busy}
+          aria-label="Consenti approvazione da IA esterna"
+          onChange={() => {
+            // Turning it on needs an explicit confirmation; turning it off does not.
+            if (cfg.allowExternalApproval) void set(false);
+            else setAsking(true);
+          }}
+        />
+        <span>
+          <strong>{cfg.allowExternalApproval ? 'Consentita' : 'Non consentita'}</strong>
+          <span className="hint" style={{ display: 'block' }}>
+            {cfg.allowExternalApproval
+              ? 'Un’IA collegata (Claude Desktop, Claude Code, Codex) può approvare le bozze di questo spazio.'
+              : 'Un’IA collegata può leggere e proporre modifiche, ma non approvare le bozze.'}
+          </span>
+        </span>
+      </label>
+      {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
+      <Dialog
+        title="Consentire l’approvazione da IA esterna?"
+        open={asking}
+        onClose={() => setAsking(false)}
+        actions={
+          <>
+            <button className="btn" onClick={() => setAsking(false)}>Annulla</button>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void set(true)}>Consenti</button>
+          </>
+        }
+      >
+        <p>
+          Approvare una bozza significa che l’email <strong>parte senza che una persona l’abbia letta</strong>. Con questa opzione lo può fare
+          un’IA collegata all’app tramite MCP.
+        </p>
+        <ul className="stack-sm" style={{ margin: 0, paddingLeft: '1.2rem' }}>
+          <li>Le conversazioni che richiedono attenzione non si approvano mai in questo modo.</li>
+          <li>Limiti giornalieri, fasce orarie e pause della casella restano invariati.</li>
+          <li>Ogni azione dell’IA è registrata nel registro attività in Jira come «via IA esterna (MCP)».</li>
+          <li>Puoi spegnerla in qualsiasi momento, senza conferma.</li>
         </ul>
       </Dialog>
     </section>

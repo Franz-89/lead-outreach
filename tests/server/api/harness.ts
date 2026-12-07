@@ -3,7 +3,7 @@ import { setupServer } from 'msw/node';
 import { vi } from 'vitest';
 import type { ZodType } from 'zod';
 import type { FastifyInstance } from 'fastify';
-import { buildApp } from '../../../src/server/app.js';
+import { buildApp, type AppOptions } from '../../../src/server/app.js';
 import { HttpError, type ApiDeps, type SpaceControl, type SpaceState } from '../../../src/server/api/deps.js';
 import { JobRunner } from '../../../src/server/ai/jobs.js';
 import type { AiLike } from '../../../src/server/ai/template-gen.js';
@@ -17,6 +17,9 @@ import { JiraClient } from '../../../src/server/jira/client.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
 import { fakeResolver } from '../health/fake-resolver.js';
+
+/** The Host a browser or an MCP client sends to the local app. Every request the app accepts carries it. */
+export const LOCAL_HEADERS = { host: '127.0.0.1:4780' } as const;
 
 export const BASE = 'https://example.atlassian.net';
 export const MAILBOX = 'sender@example.com';
@@ -67,7 +70,7 @@ export interface Harness {
   seedLead(opts: { status?: string; email?: string; draft?: Record<string, unknown> | null; cache?: boolean }): { key: string };
   // `json` is loosely typed on purpose: tests dig into response bodies.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  inject: (method: string, url: string, body?: unknown) => Promise<{ status: number; json: any; raw: string }>;
+  inject: (method: string, url: string, body?: unknown, headers?: Record<string, string>) => Promise<{ status: number; json: any; raw: string }>;
 }
 
 /** Installs the Jira fake (plus the endpoints the fake does not have) on the shared msw server. */
@@ -86,7 +89,7 @@ export function installJira(): Fake {
   return fake;
 }
 
-export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harness> {
+export async function makeHarness(opts: { jira?: boolean; app?: AppOptions } = {}): Promise<Harness> {
   const fake = installJira();
   const db = openDb(':memory:');
   const secrets = new MemorySecretStore();
@@ -160,7 +163,7 @@ export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harnes
     webhooks: { sendTest },
     now: () => new Date('2026-12-07T10:00:00Z'),
   };
-  const app = await buildApp(deps);
+  const app = await buildApp(deps, opts.app);
   const h: Harness = {
     app,
     db,
@@ -190,8 +193,8 @@ export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harnes
       }
       return { key: issue.key };
     },
-    async inject(method, url, body) {
-      const res = await app.inject({ method: method as 'GET', url, ...(body !== undefined ? { payload: body as object } : {}) });
+    async inject(method, url, body, headers) {
+      const res = await app.inject({ method: method as 'GET', url, headers: { ...LOCAL_HEADERS, ...headers }, ...(body !== undefined ? { payload: body as object } : {}) });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let json: any = null;
       try {
