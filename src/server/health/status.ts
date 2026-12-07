@@ -16,34 +16,53 @@ export const BOUNCE_PAUSE = 0.03;
  */
 export const MIN_SAMPLE_FOR_BOUNCE_PAUSE = 20;
 
-const HARD_CHECKS = new Set(['mx', 'spf', 'dkim']);
+/** Checks that must have passed before a mailbox may send (spec section 14 preflight). */
+export const HARD_CHECKS: readonly string[] = ['mx', 'spf', 'dkim', 'smtp'];
 
+export interface BounceVerdict {
+  level: 'ok' | 'warn' | 'pause';
+  problem?: string;
+}
+
+export function bounceVerdict(bounce: BounceStats): BounceVerdict {
+  const pct = `${(bounce.rate * 100).toFixed(1)}% (${bounce.bounced7d}/${bounce.sent7d})`;
+  if (bounce.rate >= BOUNCE_PAUSE) {
+    if (bounce.sent7d >= MIN_SAMPLE_FOR_BOUNCE_PAUSE) return { level: 'pause', problem: `bounce rate ${pct} over 7 days` };
+    return { level: 'warn', problem: `bounce rate ${pct} over 7 days (sample too small to pause)` };
+  }
+  if (bounce.rate >= BOUNCE_WARN) return { level: 'warn', problem: `bounce rate ${pct} over 7 days` };
+  return { level: 'ok' };
+}
+
+/**
+ * Fail-closed: a hard check (mx/spf/dkim/smtp) that is missing or only `unknown`
+ * has not passed yet, so the mailbox is blocked. Callers that want a transient
+ * `unknown` to keep an earlier verdict must resolve that before calling.
+ */
 export function mailboxStatus(checks: Check[], bounce: BounceStats): MailboxStatus {
   const problems: string[] = [];
   let red = false;
   let yellow = false;
 
-  for (const c of checks) {
-    if (c.status === 'fail' && HARD_CHECKS.has(c.check)) {
+  const pending: string[] = [];
+  for (const name of HARD_CHECKS) {
+    const c = checks.find((x) => x.check === name);
+    if (c?.status === 'fail') {
       red = true;
-      problems.push(`${c.check.toUpperCase()}: ${c.detail}`);
+      problems.push(`${name.toUpperCase()}: ${c.detail}`);
+    } else if (!c || c.status !== 'ok') {
+      pending.push(name);
     }
+  }
+  if (pending.length > 0) {
+    red = true;
+    problems.push(`preflight non ancora superato: ${pending.join(', ')}`);
   }
 
-  const bigSample = bounce.sent7d >= MIN_SAMPLE_FOR_BOUNCE_PAUSE;
-  const pct = `${(bounce.rate * 100).toFixed(1)}% (${bounce.bounced7d}/${bounce.sent7d})`;
-  if (bounce.rate >= BOUNCE_PAUSE) {
-    if (bigSample) {
-      red = true;
-      problems.push(`bounce rate ${pct} over 7 days`);
-    } else {
-      yellow = true;
-      problems.push(`bounce rate ${pct} over 7 days (sample too small to pause)`);
-    }
-  } else if (bounce.rate >= BOUNCE_WARN) {
-    yellow = true;
-    problems.push(`bounce rate ${pct} over 7 days`);
-  }
+  const bv = bounceVerdict(bounce);
+  if (bv.level === 'pause') red = true;
+  else if (bv.level === 'warn') yellow = true;
+  if (bv.problem) problems.push(bv.problem);
 
   const dmarc = checks.find((c) => c.check === 'dmarc');
   if (dmarc && (dmarc.status === 'warn' || dmarc.status === 'fail')) {

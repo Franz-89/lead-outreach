@@ -4,7 +4,9 @@ import { openDb } from '../../../src/server/db/index.js';
 import { inboundLog, sendLog } from '../../../src/server/db/schema.js';
 import { bounceRate } from '../../../src/server/health/bounce-rate.js';
 import { HealthLoop } from '../../../src/server/health/loop.js';
-import { HealthService } from '../../../src/server/health/service.js';
+import { HealthService, type VerifySmtp } from '../../../src/server/health/service.js';
+import { createSmtpVerifier } from '../../../src/server/health/smtp-verify.js';
+import { SmtpSender } from '../../../src/server/mail/smtp.js';
 import { fakeResolver, GOOD_DOMAIN } from './fake-resolver.js';
 
 const MB = 'sales.person@x.it';
@@ -51,60 +53,128 @@ describe('bounceRate', () => {
   });
 });
 
-describe('HealthService', () => {
-  const make = (zone = good) => {
-    const db = openDb(':memory:');
-    return { db, svc: new HealthService(db, fakeResolver(zone), () => NOW) };
-  };
+const okSmtp: VerifySmtp = async () => 'ok';
+const withoutSpf = { ...good, txt: { ...good.txt, 'x.it': [['hi']] } };
+const withoutDkim = { ...good, txt: { ...good.txt, 's1-ionos._domainkey.x.it': [['v=DKIM1; p=']] } };
+const dnsblHit = { ...good, a: { ...good.a, '4.3.2.1.bl.spamcop.net': ['127.0.0.2'] } };
 
-  it('is not blocked before any check ran and green after clean checks', async () => {
+describe('HealthService', () => {
+  const make = (zone = good, verify: VerifySmtp = okSmtp) => {
+    const db = openDb(':memory:');
+    return { db, svc: new HealthService(db, fakeResolver(zone), () => NOW, verify) };
+  };
+  /** Swaps the zone served to the same db (to simulate DNS changing between runs). */
+  const rerun = (db: ReturnType<typeof openDb>, zone: typeof good, verify: VerifySmtp = okSmtp) =>
+    new HealthService(db, fakeResolver(zone), () => NOW, verify);
+
+  it('is fail-closed before any check ran and green after clean checks', async () => {
     const { svc } = make();
-    expect(svc.mailboxBlocked(MB)).toBe(false);
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+    expect(svc.status(MB).problems[0]).toBe('preflight non ancora superato: mx, spf, dkim, smtp');
     await svc.runDnsChecks(mailbox);
     svc.recomputeBounce(MB);
     expect(svc.status(MB)).toEqual({ light: 'green', blocked: false, problems: [] });
   });
 
+  it('stays blocked while a hard check is only unknown and never passed', async () => {
+    const { svc } = make(good, async () => 'unknown');
+    await svc.runDnsChecks(mailbox);
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+    expect(svc.status(MB).problems.join()).toMatch(/preflight non ancora superato: smtp/);
+  });
+
+  it('ok then unknown stays unblocked; ok, fail, unknown stays blocked', async () => {
+    const { db, svc } = make();
+    await svc.runDnsChecks(mailbox);
+    expect(svc.mailboxBlocked(MB)).toBe(false);
+    await rerun(db, good, async () => 'unknown').runDnsChecks(mailbox);
+    expect(svc.mailboxBlocked(MB)).toBe(false);
+    await rerun(db, good, async () => 'fail').runDnsChecks(mailbox);
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+    await rerun(db, good, async () => 'unknown').runDnsChecks(mailbox);
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+  });
+
+  it('stores the smtp check; a throwing verifier counts as unknown', async () => {
+    const { db, svc } = make(good, async () => 'fail');
+    const checks = await svc.runDnsChecks(mailbox);
+    expect(checks.find((c) => c.check === 'smtp')?.status).toBe('fail');
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+    const thrower = rerun(db, good, async () => {
+      throw new Error('boom');
+    });
+    expect((await thrower.runDnsChecks(mailbox)).find((c) => c.check === 'smtp')?.status).toBe('unknown');
+  });
+
   it('blocks when SPF is missing and persists rows in health_checks', async () => {
-    const { db, svc } = make({ ...good, txt: { ...good.txt, 'x.it': [['hi']] } });
+    const { db, svc } = make(withoutSpf);
     await svc.runDnsChecks(mailbox);
     expect(svc.mailboxBlocked(MB)).toBe(true);
     const rows = db.$client.prepare('select count(*) as n from health_checks where mailbox = ?').get(MB) as { n: number };
-    expect(rows.n).toBe(4 + 3);
+    expect(rows.n).toBe(4 + 1 + 3);
   });
 
-  it('blocks on 3% bounces over a 20+ send sample and unblocks when the rate recovers', () => {
-    const { db, svc } = make();
-    addSent(db, 100);
-    addBounce(db, 3);
-    svc.recomputeBounce(MB);
+  /** Mailbox with a passed preflight and a 3/100 bounce pause. */
+  const paused = async () => {
+    const ctx = make();
+    await ctx.svc.runDnsChecks(mailbox);
+    addSent(ctx.db, 100);
+    addBounce(ctx.db, 3);
+    ctx.svc.recomputeBounce(MB);
+    return ctx;
+  };
+
+  it('blocks on 3% bounces over a 20+ send sample and unblocks when the rate recovers', async () => {
+    const { db, svc } = await paused();
     expect(svc.status(MB)).toMatchObject({ light: 'red', blocked: true });
     addSent(db, 100);
     svc.recomputeBounce(MB);
     expect(svc.status(MB)).toMatchObject({ light: 'green', blocked: false });
   });
 
-  it('manual unblock holds until a newer failing check', async () => {
-    const { svc } = make({ ...good, txt: { ...good.txt, 'x.it': [['hi']] } });
+  it('manual unblock after a check failure holds until a newer failing blocking check', async () => {
+    const { db, svc } = make(withoutSpf);
     await svc.runDnsChecks(mailbox);
-    expect(svc.mailboxBlocked(MB)).toBe(true);
     svc.unblock(MB);
     expect(svc.mailboxBlocked(MB)).toBe(false);
-    svc.recomputeBounce(MB); // not failing: stays unblocked
+    svc.recomputeBounce(MB);
     expect(svc.mailboxBlocked(MB)).toBe(false);
-    await svc.runDnsChecks(mailbox); // SPF still failing, newer than the unblock
+    await rerun(db, withoutSpf).runDnsChecks(mailbox);
     expect(svc.mailboxBlocked(MB)).toBe(true);
   });
 
-  it('unblocking a bounce pause holds until the bounce check fails again', () => {
-    const { db, svc } = make();
-    addSent(db, 100);
-    addBounce(db, 3);
+  it('unblock of a bounce pause: a further send with the rate still >=3% stays unblocked', async () => {
+    const { db, svc } = await paused();
+    addBounce(db, 1);
     svc.recomputeBounce(MB);
     svc.unblock(MB);
     expect(svc.mailboxBlocked(MB)).toBe(false);
+    addSent(db, 1); // 4/101 is still >= 3%: only sent7d moves
+    svc.recomputeBounce(MB);
+    expect(svc.mailboxBlocked(MB)).toBe(false);
+  });
+
+  it('unblock then a DNSBL fail stays unblocked', async () => {
+    const { db, svc } = await paused();
+    svc.unblock(MB);
+    const rerunSvc = rerun(db, dnsblHit);
+    const checks = await rerunSvc.runDnsChecks(mailbox);
+    expect(checks.find((c) => c.check === 'dnsbl:bl.spamcop.net')?.status).toBe('fail');
+    expect(svc.mailboxBlocked(MB)).toBe(false);
+  });
+
+  it('unblock then a new bounce with the rate still >=3% re-blocks', async () => {
+    const { db, svc } = await paused();
+    svc.unblock(MB);
     addBounce(db, 1);
     svc.recomputeBounce(MB);
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+  });
+
+  it('unblock then a dkim fail re-blocks', async () => {
+    const { db, svc } = await paused();
+    svc.unblock(MB);
+    await rerun(db, withoutDkim).runDnsChecks(mailbox);
     expect(svc.mailboxBlocked(MB)).toBe(true);
   });
 
@@ -115,10 +185,35 @@ describe('HealthService', () => {
   });
 });
 
+describe('SmtpSender.verify / createSmtpVerifier (fake transport, no network)', () => {
+  const sender = (err?: unknown) =>
+    new SmtpSender(() => ({ verify: () => (err ? Promise.reject(err) : Promise.resolve(true)), close: () => undefined }));
+
+  it('maps success to ok, EAUTH/535 to fail, network errors to unknown', async () => {
+    expect(await sender().verify(mailbox, 'pw')).toBe('ok');
+    expect(await sender(Object.assign(new Error('auth'), { code: 'EAUTH', responseCode: 535 })).verify(mailbox, 'pw')).toBe('fail');
+    expect(await sender(Object.assign(new Error('t'), { code: 'ETIMEDOUT' })).verify(mailbox, 'pw')).toBe('unknown');
+    expect(await sender(Object.assign(new Error('c'), { code: 'ECONNECTION' })).verify(mailbox, 'pw')).toBe('unknown');
+  });
+
+  it('createSmtpVerifier is unknown without mailbox or password, otherwise delegates', async () => {
+    const calls: string[] = [];
+    const fake = { verify: async (_m: MailboxLocal, pw: string) => (calls.push(pw), 'fail' as const) };
+    expect(await createSmtpVerifier(() => [], async () => 'pw', fake)(MB)).toBe('unknown');
+    expect(await createSmtpVerifier(() => [mailbox], async () => undefined, fake)(MB)).toBe('unknown');
+    expect(await createSmtpVerifier(() => [mailbox], async () => 'pw', fake)(MB)).toBe('fail');
+    expect(calls).toEqual(['pw']);
+  });
+});
+
 describe('HealthLoop', () => {
-  it('runOnce checks every mailbox and records the bounce rate; one failure does not stop the rest', async () => {
+  const mk = () => {
     const db = openDb(':memory:');
-    const svc = new HealthService(db, fakeResolver(good), () => NOW);
+    return { db, svc: new HealthService(db, fakeResolver(good), () => NOW, okSmtp) };
+  };
+
+  it('runOnce checks every mailbox and records the bounce rate; one failure does not stop the rest', async () => {
+    const { svc } = mk();
     const other = { ...mailbox, address: 'b@x.it' };
     const spy = vi.spyOn(svc, 'runDnsChecks').mockRejectedValueOnce(new Error('boom'));
     const errors: unknown[] = [];
@@ -130,8 +225,7 @@ describe('HealthLoop', () => {
   });
 
   it('start runs immediately, schedules every 24h, and stop clears the timer', async () => {
-    const db = openDb(':memory:');
-    const svc = new HealthService(db, fakeResolver(good), () => NOW);
+    const { svc } = mk();
     const calls: Array<{ fn: () => void; ms: number }> = [];
     const cleared: unknown[] = [];
     const scheduler = {
@@ -151,9 +245,9 @@ describe('HealthLoop', () => {
     expect(cleared).toEqual(['h']);
   });
 
-  it('onSendOrBounce recomputes the bounce rate', () => {
-    const db = openDb(':memory:');
-    const svc = new HealthService(db, fakeResolver(good), () => NOW);
+  it('onSendOrBounce recomputes the bounce rate', async () => {
+    const { db, svc } = mk();
+    await svc.runDnsChecks(mailbox);
     const loop = new HealthLoop(svc, () => [mailbox]);
     addSent(db, 100);
     addBounce(db, 3);

@@ -2,13 +2,17 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { healthChecks } from '../db/schema.js';
 import type { MailboxLocal } from '../config/local-settings.js';
+import type { SmtpVerdict } from '../mail/smtp.js';
 import { bounceRate, type BounceStats } from './bounce-rate.js';
 import { checkDnsbl, DEFAULT_LISTS, listsWithSpamhaus } from './dnsbl.js';
 import { checkDomain, lookup, type Check, type CheckName, type DnsResolver } from './dns-checks.js';
-import { mailboxStatus, type MailboxStatus } from './status.js';
+import { bounceVerdict, HARD_CHECKS, mailboxStatus, type MailboxStatus } from './status.js';
 
 const BOUNCE = 'bounce';
 const UNBLOCK = 'manual-unblock';
+
+/** Verifies the SMTP connection and login of a mailbox (by address). Auth rejected = fail; network error = unknown. */
+export type VerifySmtp = (mailbox: string) => Promise<SmtpVerdict>;
 
 export interface DnsRunOptions {
   /** Explicit opt-in for Spamhaus lists (see dnsbl.ts for the usage-terms caveat). */
@@ -28,6 +32,7 @@ export class HealthService {
     private readonly db: Db,
     private readonly resolver: DnsResolver,
     private readonly now: () => Date,
+    private readonly verifySmtp: VerifySmtp,
   ) {}
 
   private store(mailbox: string, domain: string, check: string, status: Row['status'], detail: string): void {
@@ -55,7 +60,18 @@ export class HealthService {
     const ips = await lookup(() => this.resolver.resolve4(mailbox.smtpHost));
     const lists = options.spamhaus ? listsWithSpamhaus() : DEFAULT_LISTS;
     const bl = await checkDnsbl(domain, ips.kind === 'ok' ? ips.value : [], this.resolver, lists);
-    const all: Check[] = [...dns, ...bl];
+    let smtp: SmtpVerdict;
+    try {
+      smtp = await this.verifySmtp(mailbox.address);
+    } catch {
+      smtp = 'unknown';
+    }
+    const smtpCheck: Check = {
+      check: 'smtp',
+      status: smtp,
+      detail: smtp === 'ok' ? 'SMTP login ok' : smtp === 'fail' ? 'SMTP login rejected' : 'SMTP connection could not be verified',
+    };
+    const all: Check[] = [...dns, smtpCheck, ...bl];
     for (const c of all) this.store(mailbox.address, domain, c.check, c.status, c.detail);
     return all;
   }
@@ -65,15 +81,27 @@ export class HealthService {
     const stats = bounceRate(this.db, mailbox, this.now());
     const detail = JSON.stringify(stats);
     if (this.latest(mailbox).get(BOUNCE)?.detail === detail) return stats;
-    const s = mailboxStatus([], stats);
-    const status = s.blocked ? 'fail' : s.light === 'yellow' ? 'warn' : 'ok';
+    const level = bounceVerdict(stats).level;
+    const status = level === 'pause' ? 'fail' : level === 'warn' ? 'warn' : 'ok';
     this.store(mailbox, domainOf(mailbox), BOUNCE, status, detail);
     return stats;
   }
 
-  /** Traffic light from the latest stored results, honouring a manual unblock. */
+  /**
+   * Traffic light from the latest stored results, honouring a manual unblock.
+   * Hard checks use the latest non-unknown verdict, so a transient `unknown` never
+   * flips a mailbox; a hard check that never got a verdict stays pending (blocked).
+   */
   status(mailbox: string): MailboxStatus {
-    const latest = this.latest(mailbox);
+    const rows = this.db.select().from(healthChecks).where(eq(healthChecks.mailbox, mailbox)).all();
+    const latest = new Map<string, Row>();
+    const latestKnown = new Map<string, Row>();
+    for (const row of rows) {
+      if (!latest.has(row.check) || row.id > latest.get(row.check)!.id) latest.set(row.check, row);
+      if (row.status !== 'unknown' && (!latestKnown.has(row.check) || row.id > latestKnown.get(row.check)!.id)) {
+        latestKnown.set(row.check, row);
+      }
+    }
     const checks: Check[] = [];
     let bounce: BounceStats = { sent7d: 0, bounced7d: 0, rate: 0 };
     for (const [name, row] of latest) {
@@ -82,27 +110,42 @@ export class HealthService {
         bounce = JSON.parse(row.detail ?? '{}') as BounceStats;
         continue;
       }
-      checks.push({ check: name as CheckName, status: row.status, detail: row.detail ?? '' });
+      const effective = HARD_CHECKS.includes(name) ? (latestKnown.get(name) ?? row) : row;
+      checks.push({ check: name as CheckName, status: effective.status, detail: effective.detail ?? '' });
     }
     const result = mailboxStatus(checks, bounce);
     const unblock = latest.get(UNBLOCK);
-    if (result.blocked && unblock) {
-      // A manual unblock holds until a check that fails is recorded after it.
-      const refailed = [...latest.values()].some(
-        (r) => r.check !== UNBLOCK && r.status === 'fail' && r.id > unblock.id,
-      );
-      if (!refailed) return { ...result, blocked: false };
-    }
+    if (result.blocked && unblock && !this.reblocked(unblock, latest)) return { ...result, blocked: false };
     return result;
   }
 
-  /** Used by the send loop before every send. No stored results yet means not blocked. */
+  /**
+   * After a manual unblock the mailbox is blocked again only by (a) a new bounce while the
+   * rate is still at the pause level, or (b) a blocking check storing a `fail`. DNSBL rows
+   * and stat-only changes (sent7d moving) never re-block.
+   */
+  private reblocked(unblock: Row, latest: Map<string, Row>): boolean {
+    for (const name of HARD_CHECKS) {
+      const r = latest.get(name);
+      if (r && r.status === 'fail' && r.id > unblock.id) return true;
+    }
+    const bounceRow = latest.get(BOUNCE);
+    if (bounceRow && bounceRow.status === 'fail' && bounceRow.id > unblock.id) {
+      const at = (JSON.parse(unblock.detail ?? '{}') as { bounced7d?: number }).bounced7d ?? 0;
+      const now = JSON.parse(bounceRow.detail ?? '{}') as BounceStats;
+      if (now.bounced7d > at) return true;
+    }
+    return false;
+  }
+
+  /** Used by the send loop before every send. Fail-closed: blocked until the preflight checks have passed. */
   mailboxBlocked(mailbox: string): boolean {
     return this.status(mailbox).blocked;
   }
 
   /** Manual unblock: valid until the next check that fails. */
   unblock(mailbox: string): void {
-    this.store(mailbox, domainOf(mailbox), UNBLOCK, 'ok', 'manual unblock');
+    const { bounced7d } = bounceRate(this.db, mailbox, this.now());
+    this.store(mailbox, domainOf(mailbox), UNBLOCK, 'ok', JSON.stringify({ bounced7d }));
   }
 }

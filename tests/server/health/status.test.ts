@@ -3,7 +3,7 @@ import type { Check } from '../../../src/server/health/dns-checks.js';
 import { mailboxStatus } from '../../../src/server/health/status.js';
 
 const ok = (check: Check['check']): Check => ({ check, status: 'ok', detail: '' });
-const good: Check[] = [ok('mx'), ok('spf'), ok('dkim'), ok('dmarc')];
+const good: Check[] = [ok('mx'), ok('spf'), ok('dkim'), ok('smtp'), ok('dmarc')];
 const noBounce = { sent7d: 0, bounced7d: 0, rate: 0 };
 const bounce = (b: number, s: number) => ({ sent7d: s, bounced7d: b, rate: b / s });
 const listed: Check = { check: 'dnsbl:bl.spamcop.net', status: 'fail', detail: 'listed' };
@@ -13,20 +13,30 @@ describe('mailboxStatus', () => {
     expect(mailboxStatus(good, noBounce)).toEqual({ light: 'green', blocked: false, problems: [] });
   });
 
-  it.each(['mx', 'spf', 'dkim'] as const)('a failing %s is red and blocked', (name) => {
+  it.each(['mx', 'spf', 'dkim', 'smtp'] as const)('a failing %s is red and blocked', (name) => {
     const s = mailboxStatus(good.map((c) => (c.check === name ? { ...c, status: 'fail' as const, detail: 'x' } : c)), noBounce);
     expect(s).toMatchObject({ light: 'red', blocked: true });
   });
 
   it('a domain without SPF is red and blocked', () => {
-    const s = mailboxStatus([ok('mx'), { check: 'spf', status: 'fail', detail: 'no SPF record' }, ok('dkim'), ok('dmarc')], noBounce);
+    const s = mailboxStatus([ok('mx'), { check: 'spf', status: 'fail', detail: 'no SPF record' }, ok('dkim'), ok('smtp'), ok('dmarc')], noBounce);
     expect(s).toMatchObject({ light: 'red', blocked: true });
     expect(s.problems[0]).toMatch(/SPF/);
   });
 
   it('missing DMARC is yellow, not blocked', () => {
-    const s = mailboxStatus([ok('mx'), ok('spf'), ok('dkim'), { check: 'dmarc', status: 'warn', detail: 'none' }], noBounce);
+    const s = mailboxStatus([ok('mx'), ok('spf'), ok('dkim'), ok('smtp'), { check: 'dmarc', status: 'warn', detail: 'none' }], noBounce);
     expect(s).toMatchObject({ light: 'yellow', blocked: false });
+  });
+
+  it('is fail-closed: missing or unknown hard checks block with a preflight problem', () => {
+    const none = mailboxStatus([], noBounce);
+    expect(none).toMatchObject({ light: 'red', blocked: true });
+    expect(none.problems).toContain('preflight non ancora superato: mx, spf, dkim, smtp');
+    const unk = mailboxStatus(good.map((c) => (c.check === 'smtp' || c.check === 'mx' ? { ...c, status: 'unknown' as const } : c)), noBounce);
+    expect(unk).toMatchObject({ light: 'red', blocked: true });
+    expect(unk.problems).toContain('preflight non ancora superato: mx, smtp');
+    expect(mailboxStatus(good.filter((c) => c.check !== 'smtp'), noBounce).blocked).toBe(true);
   });
 
   it('unknown results do not change the light', () => {
@@ -49,7 +59,7 @@ describe('mailboxStatus', () => {
   it('a blacklisting alone is yellow, but red and blocked on top of another problem', () => {
     expect(mailboxStatus([...good, listed], noBounce)).toMatchObject({ light: 'yellow', blocked: false });
     const dmarc: Check = { check: 'dmarc', status: 'warn', detail: 'none' };
-    expect(mailboxStatus([ok('mx'), ok('spf'), ok('dkim'), dmarc, listed], noBounce)).toMatchObject({ light: 'red', blocked: true });
+    expect(mailboxStatus([ok('mx'), ok('spf'), ok('dkim'), ok('smtp'), dmarc, listed], noBounce)).toMatchObject({ light: 'red', blocked: true });
     expect(mailboxStatus([...good, listed], bounce(2, 100))).toMatchObject({ light: 'red', blocked: true });
   });
 });

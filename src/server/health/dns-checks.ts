@@ -2,7 +2,7 @@ import * as nodeDns from 'node:dns/promises';
 import { DEFAULT_DKIM_SELECTORS, IONOS_SPF_INCLUDES } from './ionos.js';
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'unknown';
-export type CheckName = 'mx' | 'spf' | 'dkim' | 'dmarc' | `dnsbl:${string}`;
+export type CheckName = 'mx' | 'spf' | 'dkim' | 'dmarc' | 'smtp' | `dnsbl:${string}`;
 
 export interface Check {
   check: CheckName;
