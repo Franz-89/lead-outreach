@@ -426,17 +426,17 @@
     3. il TLD dell'email (`.de → de`, `.fr → fr`, ecc.; `.com`, `.net`, `.org`, `.eu` sono ignorati);
     4. `cfg.defaultLanguage`
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - `renderTemplate` con `{nome|Buongiorno}` e nome mancante produce "Buongiorno";
   - con `{azienda}` mancante produce un errore;
   - il nome `"{x}"` iniettato nel lead viene trattato come testo letterale, ma il controllo finale lo segnala comunque come errore;
   - `pickTemplate` non sceglie mai la variante usata per ultima sullo stesso dominio;
   - con 200 varianti e 200 invii, ogni variante viene usata una volta;
   - `resolveLanguage`: lead con email `.de` e senza campo lingua → `de`; email `.com` → lingua predefinita
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: templates with placeholders, rotation and language resolution`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: templates with placeholders, rotation and language resolution`
 
 ## Fase 6 — IA
 

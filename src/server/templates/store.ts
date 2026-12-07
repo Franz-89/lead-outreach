@@ -1,0 +1,37 @@
+import type { JiraClient } from '../jira/client.js';
+import { readChunked, writeChunked } from '../jira/chunked-property.js';
+import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.js';
+import { TEMPLATE_KINDS, templateSchema, type Template, type TemplateKind } from './model.js';
+
+const propertyKey = (language: string, kind: TemplateKind) => `lead-outreach.templates.${language}.${kind}`;
+
+export class TemplateStore {
+  constructor(private readonly client: JiraClient) {}
+
+  /** Templates of one language and kind (disabled ones included); [] when the space has no config issue. */
+  async list(spaceKey: string, language: string, kind: TemplateKind): Promise<Template[]> {
+    const issueKey = await findConfigIssue(this.client, spaceKey);
+    if (!issueKey) return [];
+    const raw = await readChunked<unknown>(this.client, issueKey, propertyKey(language, kind));
+    return raw.map((t) => templateSchema.parse(t));
+  }
+
+  /** Replaces all templates of a language: every kind is rewritten, so removed templates disappear. */
+  async save(spaceKey: string, language: string, templates: Template[]): Promise<void> {
+    const parsed = templates.map((t) => templateSchema.parse(t));
+    for (const t of parsed) {
+      if (t.spaceKey !== spaceKey || t.language !== language) {
+        throw new Error(`template ${t.id} does not belong to ${spaceKey}/${language}`);
+      }
+    }
+    const issueKey = await findOrCreateConfigIssue(this.client, spaceKey);
+    for (const kind of TEMPLATE_KINDS) {
+      await writeChunked(
+        this.client,
+        issueKey,
+        propertyKey(language, kind),
+        parsed.filter((t) => t.kind === kind),
+      );
+    }
+  }
+}
