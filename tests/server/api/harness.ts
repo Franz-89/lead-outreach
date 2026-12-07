@@ -89,7 +89,9 @@ export function installJira(): Fake {
   return fake;
 }
 
-export async function makeHarness(opts: { jira?: boolean; app?: AppOptions; secrets?: MemorySecretStore } = {}): Promise<Harness> {
+export async function makeHarness(
+  opts: { jira?: boolean; app?: AppOptions; secrets?: MemorySecretStore; now?: () => Date } = {},
+): Promise<Harness> {
   const fake = installJira();
   const db = openDb(':memory:');
   const secrets = opts.secrets ?? new MemorySecretStore();
@@ -161,7 +163,7 @@ export async function makeHarness(opts: { jira?: boolean; app?: AppOptions; secr
     runtime,
     events: { emit: (e) => void events.push(e) },
     webhooks: { sendTest },
-    now: () => new Date('2026-12-07T10:00:00Z'),
+    now: opts.now ?? (() => new Date('2026-12-07T10:00:00Z')),
   };
   const app = await buildApp(deps, opts.app);
   const h: Harness = {

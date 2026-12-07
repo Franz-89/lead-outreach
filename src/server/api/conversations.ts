@@ -5,6 +5,7 @@ import { leadsCache, queue, uiSeen } from '../db/schema.js';
 import { emitLeadTransition } from '../events/bus.js';
 import { setLeadStatus } from '../jira/leads.js';
 import { readDraft } from '../conversations/drafts.js';
+import { cachedDraftStates } from './badge-cache.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
 import { issueKeyParams, parse, spaceKeyParams } from './errors.js';
 import { leadSummary, liveStatus, readThread, seenKeys } from './leads.js';
@@ -102,7 +103,9 @@ export async function spaceBadges(deps: ApiDeps, spaceKey: string) {
     .where(eq(leadsCache.spaceKey, spaceKey))
     .all();
   const seen = seenKeys(deps.db, spaceKey);
-  const drafts = await draftStates(deps, rows);
+  // The badges are polled by the UI: the drafts are read from Jira at most once a minute (spec: Jira is the truth).
+  const pendingKeys = rows.filter((r) => r.status === 'da approvare').map((r) => r.issueKey);
+  const drafts = await cachedDraftStates(deps, spaceKey, pendingKeys, () => draftStates(deps, rows));
   return {
     daApprovare: rows.filter((r) => r.status === 'da approvare' && drafts.get(r.issueKey)?.approved !== true).length,
     richiedeAttenzione: rows.filter((r) => r.status === 'richiede attenzione').length,

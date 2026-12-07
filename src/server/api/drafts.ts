@@ -18,6 +18,7 @@ import { isSentEmail, readActivityWithText } from '../jira/activity.js';
 import { JiraError } from '../jira/client.js';
 import { emitLeadTransition } from '../events/bus.js';
 import { setLeadStatus } from '../jira/leads.js';
+import { forgetDraftStates } from './badge-cache.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
 import { issueKeyParams, parse, spaceOfIssue } from './errors.js';
 import { liveStatus } from './leads.js';
@@ -35,6 +36,7 @@ const approveBody = z.strictObject({ drafts: z.array(approvalItem).min(1).max(20
 
 /** Withdraws the reply already queued on this PC with an older text (the PC holding the lease re-checks anyway). */
 function cancelQueuedReply(deps: ApiDeps, issueKey: string): void {
+  forgetDraftStates(deps, issueKey);
   deps.db
     .update(queue)
     .set({ state: 'cancelled' })
@@ -81,6 +83,7 @@ export async function approveDrafts(deps: ApiDeps, items: ApprovalItem[], opts: 
         results.push({ issueKey, ok: false, error: 'no-draft' });
         continue;
       }
+      forgetDraftStates(deps, issueKey);
       approvedSpaces.add(spaceOfIssue(issueKey));
       results.push({ issueKey, ok: true });
     } catch (err) {

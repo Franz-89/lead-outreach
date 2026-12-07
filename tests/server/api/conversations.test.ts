@@ -42,6 +42,33 @@ describe('conversation routes', () => {
     expect((await h.inject('POST', '/api/conversations/LO-999/seen')).status).toBe(404);
   });
 
+  it('badges reuse the draft states read from Jira for 60 s; an approval from this app refreshes them', async () => {
+    let now = new Date('2026-12-07T10:00:00.000Z');
+    const h = await makeHarness({ now: () => now });
+    h.seedSpace();
+    const a = h.seedLead({ status: 'da approvare', draft: draftOf() }).key;
+    h.seedLead({ status: 'da approvare', draft: draftOf() });
+    let draftReads = 0;
+    const count = ({ request }: { request: Request }) => {
+      if (request.method === 'GET' && request.url.includes('/properties/lead-outreach.draft')) draftReads++;
+    };
+    server.events.on('request:start', count);
+    try {
+      expect((await h.inject('GET', '/api/spaces/LO/badges')).json.daApprovare).toBe(2);
+      const first = draftReads;
+      expect(first).toBe(2);
+      expect((await h.inject('GET', '/api/spaces/LO/badges')).json.daApprovare).toBe(2);
+      expect(draftReads).toBe(first);
+      now = new Date('2026-12-07T10:01:01.000Z');
+      await h.inject('GET', '/api/spaces/LO/badges');
+      expect(draftReads).toBe(first + 2);
+      await h.inject('POST', '/api/drafts/approve', { drafts: [{ issueKey: a, createdAt: draftOf().createdAt }] });
+      expect((await h.inject('GET', '/api/spaces/LO/badges')).json.daApprovare).toBe(1);
+    } finally {
+      server.events.removeListener('request:start', count);
+    }
+  });
+
   it('GET /conversations/:issueKey returns the thread and the draft; log entries that are not emails are notes', async () => {
     const h = await makeHarness();
     h.seedSpace();
