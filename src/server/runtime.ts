@@ -24,6 +24,7 @@ import { type SpaceConfig } from '../shared/schemas.js';
 import { ImapMailbox } from './mail/imap.js';
 import { SmtpSender } from './mail/smtp.js';
 import { LeaseManager, RENEW_INTERVAL_MS, type LeaseOptions } from './scheduler/lease.js';
+import { importSentActivity } from './scheduler/import-sends.js';
 import { recoverClaims, SendLoop, type MailboxRuntime, type SpaceRuntime } from './scheduler/sender.js';
 import { TemplateStore } from './templates/store.js';
 
@@ -596,6 +597,15 @@ ${token}` : '';
       if (touched.length > 0) this.warn(`${key}: ${touched.length} interrupted send(s) need a look: ${touched.join(', ')}`);
     } catch (err) {
       this.warn(`${key}: recovery of interrupted sends failed: ${message(err)}`);
+    }
+    // Caps, gap and the same-day rule must count what another PC sent before the hand-over (spec 11).
+    try {
+      await importSentActivity(client, cfg(), this.opts.db, this.now());
+    } catch (err) {
+      // Without the history the caps could be exceeded: no sending yet; the next lease renewal activates again.
+      this.warn(`${key}: send history not rebuilt from Jira, sending waits: ${message(err)}`);
+      entry.held = false;
+      return;
     }
     await this.syncOne(entry);
     try {

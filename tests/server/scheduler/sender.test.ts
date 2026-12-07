@@ -12,6 +12,9 @@ import { newTemplateId } from '../../../src/server/templates/model.js';
 import { type Template, type TemplateKind } from '../../../src/shared/schemas.js';
 import { planFollowUp } from '../../../src/server/scheduler/followups.js';
 import { rebuildQueue, type ApprovedDraft } from '../../../src/server/scheduler/queue.js';
+import { importSentActivity } from '../../../src/server/scheduler/import-sends.js';
+import { logActivity } from '../../../src/server/jira/activity.js';
+import { bounceRate } from '../../../src/server/health/bounce-rate.js';
 import {
   SendLoop,
   recoverClaims,
@@ -737,6 +740,72 @@ describe('finalization after a send', () => {
     expect(h.jira.comments).toHaveLength(1);
     expect(JSON.stringify(h.jira.comments[0]?.body)).toContain('Oggetto first');
     expect(h.jira.status('LO-1')).toBe('primo contatto inviato');
+  });
+});
+
+describe('hand-over: PC B starts after PC A sent today (send history rebuilt from Jira)', () => {
+  /** What PC A left in Jira: the lead and the activity entry of the email it sent at `at`. */
+  async function sentByA(h: Harness, n: number, email: string, at: DateTime, status: OutreachStatus = 'primo contatto inviato') {
+    const key = `LO-${n}`;
+    h.jira.addLead(key, email, status);
+    await logActivity(h.jira.asClient(), key, { direction: 'out', at: at.toUTC().toISO()!, subject: 'Offerta', body: 'Testo', messageId: `<lo.a${n}@acme.example>` });
+  }
+  const importAll = (h: Harness, now = T0) => importSentActivity(h.jira.asClient(), h.cfgs.LO!, h.db, now);
+
+  it('respects the daily allowance already used by PC A', async () => {
+    const h = harness(); // warm-up week 0: allowance 5
+    for (let i = 1; i <= 5; i++) await sentByA(h, i, `a${i}@dom${i}.example`, T0.minus({ minutes: 60 - i * 10 }));
+    expect(await importAll(h)).toBe(5);
+    enqueue(h, 'LO', 10, 'b@other.example', 'da contattare');
+    let sent = 0;
+    for (let t = T0; t < T0.plus({ hours: 2 }); t = t.plus({ minutes: 1 })) sent += (await h.loop.tick(t)).sent.length;
+    expect(sent).toBe(0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+  });
+
+  it('respects the gap after the last send of PC A and the one-email-per-address-per-day rule', async () => {
+    const h = harness();
+    await sentByA(h, 1, 'same@client.example', T0.minus({ seconds: 30 }));
+    await importAll(h);
+    enqueue(h, 'LO', 2, 'same@client.example', 'da contattare');
+    enqueue(h, 'LO', 3, 'other@client2.example', 'da contattare');
+
+    expect((await h.loop.tick(T0)).sent).toHaveLength(0); // 30 s after A's send: the 90 s gap holds
+    const later = await h.loop.tick(T0.plus({ minutes: 5 }));
+    expect(later.skipped.some((s) => s.issueKey === 'LO-2' && s.reason === 'recipient-already-contacted-today')).toBe(true);
+    expect(later.sent.map((s) => s.issueKey)).toEqual(['LO-3']);
+  });
+
+  it('is idempotent, never duplicates a send this PC logged itself, and skips notes and old entries', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'mine@client.example', 'da contattare');
+    const mine = (await h.loop.tick(T0)).sent[0]!; // logged locally as `sent` and in Jira
+    await sentByA(h, 2, 'b@client.example', T0.minus({ hours: 1 }));
+    await sentByA(h, 3, 'c@client.example', T0.minus({ days: 8 })); // older than 7 days
+    await logActivity(h.jira.asClient(), 'LO-2', { direction: 'out', at: T0.toUTC().toISO()!, subject: 'n', body: 'n', messageId: '<lo.note@acme.example>', note: 'invio non confermato: controllare Inviati' });
+
+    expect(await importAll(h, T0.plus({ minutes: 1 }))).toBe(1);
+    expect(await importAll(h, T0.plus({ minutes: 1 }))).toBe(0);
+    const rows = h.db.select().from(sendLog).all();
+    expect(rows.map((r) => [r.messageId, r.result]).sort()).toEqual([
+      ['<lo.a2@acme.example>', 'foreign'],
+      [mine.messageId, 'sent'],
+    ].sort());
+    expect(rows.find((r) => r.result === 'foreign')).toMatchObject({ mailbox: 'sales@acme.example', recipient: 'b@client.example', issueKey: 'LO-2' });
+    // A foreign send counts for the bounce rate like a local one.
+    expect(bounceRate(h.db, 'sales@acme.example', T0.plus({ minutes: 1 }).toJSDate()).sent7d).toBe(2);
+  });
+
+  it('a foreign row is never finalized or recovered as if this PC had sent it', async () => {
+    const h = harness();
+    h.jira.addLead('LO-1', 'a@a.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.a1@acme.example>' });
+    await logActivity(h.jira.asClient(), 'LO-1', { direction: 'out', at: T0.minus({ minutes: 5 }).toUTC().toISO()!, subject: 'Offerta', body: 'Testo', messageId: '<lo.a1@acme.example>' });
+    await importAll(h);
+    h.db.insert(leadsCache).values({ issueKey: 'LO-1', spaceKey: 'LO', email: 'a@a.example', outreachStatus: 'invio in corso', updatedAt: 'x' }).run();
+    const r = await h.loop.tick(T0);
+    expect(r.finalized).toEqual([]);
+    expect(await recoverClaims(h.jira.asClient(), h.cfgs.LO!, h.db, T0)).toEqual(['LO-1']);
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione'); // a person checks; nothing is guessed
   });
 });
 

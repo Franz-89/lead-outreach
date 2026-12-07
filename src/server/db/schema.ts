@@ -28,7 +28,8 @@ export const sendLog = sqliteTable('send_log', {
   kind: text('kind', { enum: ['first', 'followup1', 'followup2', 'reply'] }).notNull(),
   templateId: text('template_id'),
   sentAt: text('sent_at').notNull(),
-  result: text('result', { enum: ['sent', 'claimed', 'failed'] }).notNull(),
+  /** `foreign` = sent by another PC, rebuilt from the Jira activity: counted like `sent`, never finalized here. */
+  result: text('result', { enum: ['sent', 'claimed', 'failed', 'foreign'] }).notNull(),
 });
 
 export const inboundLog = sqliteTable('inbound_log', {

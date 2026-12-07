@@ -5,7 +5,8 @@ import type { ZodType } from 'zod';
 import type { LocalSettings } from '../../src/server/config/local-settings.js';
 import { MemorySecretStore } from '../../src/server/config/secrets.js';
 import { openDb } from '../../src/server/db/index.js';
-import { events } from '../../src/server/db/schema.js';
+import { events, sendLog } from '../../src/server/db/schema.js';
+import { logActivity } from '../../src/server/jira/activity.js';
 import { JiraClient } from '../../src/server/jira/client.js';
 import { EVENT_PRUNE_INTERVAL_MS, Runtime, SEND_INTERVAL_MS, SYNC_INTERVAL_MS, type RuntimeOptions } from '../../src/server/runtime.js';
 import { RENEW_INTERVAL_MS } from '../../src/server/scheduler/lease.js';
@@ -254,6 +255,39 @@ describe('Runtime', () => {
     await r.runtime.idle();
     expect(cached().n).toBe(2);
     expect((db.$client.prepare("select count(*) as n from queue where kind = 'first'").get() as { n: number }).n).toBe(2);
+    await r.runtime.stop();
+  });
+
+  it('on activation, before sending, rebuilds the last 7 days of sends from the Jira activity (another PC sent them)', async () => {
+    const lead = r.fake.addIssue('LO', 'lead', []);
+    lead.fields = { [fieldMap.email]: 'anna@example.it', [fieldMap.outreachStatus]: { value: 'primo contatto inviato' } };
+    const at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    await logActivity(new JiraClient(BASE, 'me@example.com', 'tok'), lead.key, { direction: 'out', at, subject: 'Offerta', body: 'Testo', messageId: '<lo.other-pc@example.com>' });
+    await r.runtime.start();
+    await r.runtime.idle();
+    const rows = r.runtime.apiDeps().db.select().from(sendLog).all();
+    expect(rows).toEqual([expect.objectContaining({ messageId: '<lo.other-pc@example.com>', result: 'foreign', mailbox: MAILBOX, recipient: 'anna@example.it' })]);
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
+    await r.runtime.stop();
+  });
+
+  it('does not start sending while the send history cannot be read from Jira; the next renewal tries again', async () => {
+    let failing = true;
+    server.use(
+      http.post(`${BASE}/rest/api/3/search/jql`, async ({ request }) => {
+        const { jql } = (await request.clone().json()) as { jql: string };
+        if (failing && jql.includes('updated >=')) return new HttpResponse(null, { status: 400 });
+        return undefined;
+      }),
+    );
+    await r.runtime.start();
+    await r.runtime.idle();
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    expect(r.warnings.some((w) => /send history not rebuilt/.test(w))).toBe(true);
+    failing = false;
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
     await r.runtime.stop();
   });
 

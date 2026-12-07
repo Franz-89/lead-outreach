@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
@@ -315,7 +315,13 @@ export class SendLoop {
     for (const lead of stuck) {
       const space = this.spaces.get(lead.spaceKey);
       if (!space) continue;
-      const row = db.select().from(sendLog).where(eq(sendLog.issueKey, lead.issueKey)).orderBy(desc(sendLog.id)).limit(1).get();
+      const row = db
+        .select()
+        .from(sendLog)
+        .where(and(eq(sendLog.issueKey, lead.issueKey), ne(sendLog.result, 'foreign')))
+        .orderBy(desc(sendLog.id))
+        .limit(1)
+        .get();
       if (row?.result !== 'sent') continue; // claimed = in flight, failed = needs a person
       if (!(await hasLease(lead.spaceKey))) continue;
       try {

@@ -25,6 +25,14 @@ export const activityEntrySchema = z.object({
 });
 export type ActivityEntry = z.infer<typeof activityEntrySchema>;
 
+/**
+ * True when the entry records an email that left: outgoing, with a real Message-ID and no note. Notes ("invio non
+ * confermato", MCP audit entries, ...) are log entries, not emails.
+ */
+export function isSentEmail(entry: Pick<ActivityEntry, 'direction' | 'messageId' | 'note'>): boolean {
+  return entry.direction === 'out' && entry.messageId !== 'n/a' && entry.note === undefined;
+}
+
 function truncate(text: string): string {
   return text.length > MAX_BODY_CHARS ? `${text.slice(0, MAX_BODY_CHARS - 1)}…` : text;
 }

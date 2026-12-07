@@ -1,4 +1,4 @@
-import { and, eq, gte } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { inboundLog, sendLog } from '../db/schema.js';
 
@@ -16,7 +16,7 @@ export function bounceRate(db: Db, mailbox: string, now: Date): BounceStats {
   const sent7d = db
     .select()
     .from(sendLog)
-    .where(and(eq(sendLog.mailbox, mailbox), eq(sendLog.result, 'sent'), gte(sendLog.sentAt, since)))
+    .where(and(eq(sendLog.mailbox, mailbox), inArray(sendLog.result, ['sent', 'foreign']), gte(sendLog.sentAt, since)))
     .all().length;
   const bounced7d = db
     .select()
