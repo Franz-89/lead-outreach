@@ -30,6 +30,19 @@ describe('EventBus', () => {
     expect(e.data).toEqual({ mailbox: 'sender@example.com', appUrl: 'http://127.0.0.1:4780/#/' });
   });
 
+  it('the appUrl follows the PORT the app listens on', () => {
+    const before = process.env.PORT;
+    process.env.PORT = '5123';
+    try {
+      const bus = new EventBus(openDb(':memory:'));
+      const e = bus.emit({ type: 'draft.created', spaceKey: 'LO', issueKey: 'LO-7', data: {} });
+      expect(e.data).toMatchObject({ appUrl: 'http://127.0.0.1:5123/#/spazi/LO/conversazioni/LO-7' });
+    } finally {
+      if (before === undefined) delete process.env.PORT;
+      else process.env.PORT = before;
+    }
+  });
+
   it('a throwing subscriber does not lose the event nor stop the others', () => {
     const db = openDb(':memory:');
     const bus = new EventBus(db);

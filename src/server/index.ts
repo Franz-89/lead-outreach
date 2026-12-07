@@ -1,14 +1,15 @@
 import { fileURLToPath } from 'node:url';
 import fastifyStatic from '@fastify/static';
-import { buildApp, DEFAULT_PORT } from './app.js';
+import { buildApp } from './app.js';
 import { loadSettings, saveSettings } from './config/local-settings.js';
 import { getMachine } from './config/machine.js';
 import { KeyringSecretStore } from './config/secrets.js';
 import { defaultDbFile, openDb } from './db/index.js';
 import { createMockApp, MOCK_BANNER, mockRequested } from './mock/index.js';
+import { appPort } from './port.js';
 import { Runtime } from './runtime.js';
 
-const port = Number(process.env.PORT ?? DEFAULT_PORT);
+const port = appPort();
 const host = '127.0.0.1';
 
 // Mock mode: env-only (`MOCK=1`), refused in production. Fake Jira data, no mail, no AI, no keyring, a temporary data dir.

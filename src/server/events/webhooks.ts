@@ -4,7 +4,8 @@ import type { WebhookLocal } from '../config/local-settings.js';
 import type { SecretStore } from '../config/secrets.js';
 import type { Db } from '../db/index.js';
 import { webhookStatus } from '../db/schema.js';
-import { APP_URL, type EventPayload } from './bus.js';
+import { appBaseUrl } from '../port.js';
+import { type EventPayload } from './bus.js';
 
 export type WebhookConfig = WebhookLocal;
 
@@ -107,7 +108,7 @@ export class WebhookDispatcher {
       at: this.now().toISOString(),
       spaceKey: null,
       issueKey: null,
-      data: { appUrl: `${APP_URL}/#/` },
+      data: { appUrl: `${appBaseUrl()}/#/` },
     };
     return this.attempt(hook, secret, JSON.stringify(event), 'webhook.test');
   }

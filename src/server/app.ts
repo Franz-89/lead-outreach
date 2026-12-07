@@ -4,6 +4,7 @@ import { registerApi } from './api/index.js';
 import type { ApiDeps } from './api/deps.js';
 import { McpTokenStore } from './mcp/auth.js';
 import { registerMcp, registerMcpSettings } from './mcp/server.js';
+import { DEFAULT_PORT } from './port.js';
 import { DEV_FLAG, registerLocalOnly } from './security/local-only.js';
 
 export type AppDeps = ApiDeps;
@@ -15,7 +16,7 @@ export interface AppOptions {
   dev?: boolean;
 }
 
-export const DEFAULT_PORT = 4780;
+export { DEFAULT_PORT };
 
 const pkg = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),

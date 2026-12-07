@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { events, leadsCache } from '../db/schema.js';
+import { appBaseUrl } from '../port.js';
 import { EVENT_TYPES, type EventType } from '../../shared/schemas.js';
 
 export { EVENT_TYPES, type EventType };
 
-export const APP_URL = 'http://127.0.0.1:4780';
 export const EVENT_RETENTION_DAYS = 30;
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
@@ -44,8 +44,9 @@ export interface EventSink {
 export const noopEvents: EventSink = { emit: () => undefined };
 
 function appUrlOf(e: AppEvent): string {
-  if (e.spaceKey && e.issueKey) return `${APP_URL}/#/spazi/${encodeURIComponent(e.spaceKey)}/conversazioni/${encodeURIComponent(e.issueKey)}`;
-  return `${APP_URL}/#/`;
+  const base = appBaseUrl();
+  if (e.spaceKey && e.issueKey) return `${base}/#/spazi/${encodeURIComponent(e.spaceKey)}/conversazioni/${encodeURIComponent(e.issueKey)}`;
+  return `${base}/#/`;
 }
 
 export interface EventBusOptions {
