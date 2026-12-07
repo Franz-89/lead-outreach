@@ -51,6 +51,15 @@ Prima di inviare qualunque cosa:
 
 Sezioni di ogni spazio: Conversazioni, Lead, Coda di invio, Template, Salute casella, Impostazioni.
 
+## Quali lead vengono contattati
+
+L'app contatta solo le issue che hai segnato tu. Un'issue senza il campo **Outreach stato** non riceve nulla, a meno che non corrisponda al filtro dello spazio (vedi sotto). Così nessuna issue finisce in un invio per sbaglio.
+
+Due modi per segnare i lead:
+
+- **Campo Outreach stato = "da contattare".** Impostalo sulle singole issue oppure su molte insieme con la modifica in blocco di Jira: cerca le issue, poi **Strumenti** (o "...") → **Modifica in blocco** → seleziona le issue → **Modifica issue** → campo **Outreach stato** → "da contattare" → conferma.
+- **Filtro JQL dello spazio.** In **Impostazioni** dello spazio, sezione "Lead da contattare", puoi indicare un filtro JQL, per esempio `labels = da-contattare`. Le issue senza Outreach stato che corrispondono al filtro vengono contattate. Il filtro vale solo dentro lo spazio e l'app lo verifica con Jira quando lo salvi e di nuovo prima di ogni primo contatto. Se lo lasci vuoto, contano solo le issue con "da contattare".
+
 ## Un solo PC invia per ogni spazio
 
 Per ogni spazio Jira solo **un PC alla volta** invia email e legge la posta: quello che ha l'**incarico di invio** (Impostazioni dello spazio, sezione "Incarico di invio"). Gli altri PC vedono tutto, approvano le bozze e modificano template e impostazioni.
@@ -101,11 +110,15 @@ Per n8n, Make o script propri: nella scheda Impostazioni di uno spazio, sezione 
 ## Limiti noti / sicurezza
 
 - **Sandbox di Codex.** La sandbox in sola lettura di Codex può comunque leggere file indicati con percorso assoluto. Per questo il provider consigliato e predefinito è **Claude Code**, richiamato senza strumenti. L'analisi delle email con l'IA produce solo bozze, e l'invio automatico è spento di default.
-- **Approvazione da IA esterna.** Se attivi `allowExternalApproval` ("Consenti approvazione da IA esterna", spenta di default), un'IA desktop collegata via MCP può approvare bozze, quindi far partire email. Il testo delle email è non fidato: resta un rischio residuo di prompt injection. Ti consigliamo di lasciarla spenta. Anche attiva, le conversazioni "richiede attenzione" non si approvano via MCP e limiti e fasce orarie restano.
+- **Approvazione da IA esterna.** Se attivi `allowExternalApproval` ("Consenti approvazione da IA esterna", spenta di default), un'IA desktop collegata via MCP può approvare bozze, quindi far partire email. Il testo delle email è non fidato: resta un rischio residuo di prompt injection. Ti consigliamo di lasciarla spenta. Anche attiva, le conversazioni "richiede attenzione" e le bozze fermate da un controllo di sicurezza (per esempio una richiesta di chiamata) non si approvano via MCP, e limiti e fasce orarie restano.
 - **Node e ponte MCP.** Serve Node >= 22. Il ponte stdio è `dist/server/mcp/bridge.js` (bin `lead-outreach-mcp`): prima `npm run build`.
 - **Risposte.** Le risposte a un lead che ci ha scritto possono partire lo stesso giorno del primo contatto; rispettano comunque fasce orarie, tetti giornaliero e orario e la pausa tra invii. I primi contatti a freddo e i follow-up non colpiscono mai lo stesso indirizzo due volte nello stesso giorno.
 - **Webhook.** Spenti di default, firmati HMAC, ritentati dopo 1, 10 e 60 secondi (4 richieste in tutto).
 - **Spazi.** Un solo PC per spazio invia e legge la posta (incarico a tempo, vedi sopra).
+- **Casella condivisa tra spazi.** Se due spazi inviano dalla stessa casella, fai tenere l'incarico di entrambi allo stesso PC. Un PC che prende l'incarico ricostruisce da Jira gli invii degli ultimi 7 giorni, ma solo quelli del proprio spazio.
+- **Limiti per spazio, non per casella.** Limite giornaliero, tetto rigido, fasce orarie e riscaldamento si configurano per spazio. Gli invii del giorno e dell'ora e la pausa tra due invii si contano sulla casella, ma ogni spazio li confronta con i propri limiti: se due spazi sulla stessa casella hanno limiti diversi, in pratica vale il più alto. Dai a questi spazi gli stessi limiti.
+- **Disiscrizioni.** Chi chiede di non essere più contattato finisce nella lista di esclusione dello spazio e il lead passa allo stato "disiscritto". Non viene aggiunta un'etichetta Jira.
+- **Controllo continuo del rischio spam.** Del controllo continuo previsto (spec §14) c'è solo il tasso di rimbalzo sugli ultimi 7 giorni: avviso al 2%, pausa della casella al 3% (anche con meno di 20 invii, se i rimbalzi sono almeno 3). Il conteggio di lamentele e disiscrizioni e il confronto con il piano di riscaldamento non sono implementati.
 - **Sicurezza locale.** Il server ascolta solo su `127.0.0.1` e rifiuta richieste con `Host` o `Origin` non locali. L'eccezione `LEAD_OUTREACH_DEV=1` (impostata da `npm run dev`) serve solo allo sviluppo: non usarla nell'uso normale.
 - **SPF/DKIM di IONOS non confermati.** I valori attesi dal controllo di salute (include SPF e selettori DKIM) non sono stati confermati su un account IONOS reale: vedi `docs/setup-ionos.md`.
 - **Aspetti legali.** Il cold email B2B in Italia e nell'UE ha rischi legali: vedi `docs/legal-note.md`. Non è consulenza legale.
