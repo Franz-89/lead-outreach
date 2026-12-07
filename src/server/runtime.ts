@@ -134,6 +134,8 @@ export class Runtime implements SpaceControl {
     this.healthLoop = new HealthLoop(this.health, () => opts.settings.load().mailboxes, {
       scheduler: this.scheduler,
       onError: (err) => this.error(err),
+      // The start and the daily pass are tracked work: `idle()` and `stop()` wait for them.
+      track: (run) => void this.track(run),
     });
     this.jobs = new JobRunner(opts.db, {
       'generate-templates': this.jobHandler('generate-templates'),

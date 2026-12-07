@@ -17,6 +17,8 @@ export interface HealthLoopOptions {
   scheduler?: Scheduler;
   spamhaus?: boolean;
   onError?: (err: unknown) => void;
+  /** Runs a pass as work somebody can wait for (the Runtime's `idle()`); default: fire and forget. */
+  track?: (run: () => Promise<void>) => void;
 }
 
 /** DNS and DNSBL checks at start and every 24 h; bounce rate on demand after each send or bounce. */
@@ -49,10 +51,16 @@ export class HealthLoop {
     this.service.recomputeBounce(mailbox);
   }
 
+  private trigger(): void {
+    const run = () => this.runOnce();
+    if (this.options.track) this.options.track(run);
+    else void run();
+  }
+
   start(): void {
     if (this.timer !== undefined) return;
-    void this.runOnce();
-    this.timer = this.scheduler.setInterval(() => void this.runOnce(), DNS_INTERVAL_MS);
+    this.trigger();
+    this.timer = this.scheduler.setInterval(() => this.trigger(), DNS_INTERVAL_MS);
   }
 
   stop(): void {

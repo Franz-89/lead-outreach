@@ -547,6 +547,34 @@ describe('SendLoop.tick: recipient checks and postponements', () => {
   });
 });
 
+describe('SendLoop.tick: same recipient earlier today', () => {
+  const sentToday = (h: Harness, recipient: string) =>
+    h.db
+      .insert(sendLog)
+      .values({ mailbox: 'sales@acme.example', spaceKey: 'LO', issueKey: 'LO-9', recipient, messageId: '<lo.x@acme.example>', kind: 'first', templateId: null, sentAt: T0.minus({ minutes: 30 }).toUTC().toISO()!, result: 'sent' })
+      .run();
+
+  it('an approved reply to a recipient emailed earlier today is sent; a first contact to the same address is still deferred', async () => {
+    const h = harness();
+    sentToday(h, 'same@client.example');
+    h.jira.addLead('LO-3', 'same@client.example', 'da approvare');
+    h.drafts.push({ id: 'd1', spaceKey: 'LO', issueKey: 'LO-3', mailbox: 'sales@acme.example', subject: 'Re: Offerta', body: 'Grazie.', inReplyTo: '<abc@client.example>', references: [] });
+    h.db.insert(leadsCache).values({ issueKey: 'LO-3', spaceKey: 'LO', email: 'same@client.example', outreachStatus: 'da approvare', updatedAt: 'x' }).run();
+    rebuildQueue(h.db, [], T0, h.drafts);
+
+    const reply = await h.loop.tick(T0);
+    expect(reply.sent.map((s) => s.kind)).toEqual(['reply']);
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+
+    // A first contact to an address emailed today (the reply counts too) is postponed to tomorrow.
+    enqueue(h, 'LO', 4, 'same@client.example', 'da contattare');
+    const first = await h.loop.tick(T0.plus({ minutes: 10 }));
+    expect(first.sent).toHaveLength(0);
+    expect(first.skipped.some((s) => s.reason === 'recipient-already-contacted-today')).toBe(true);
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Restart after days with the app closed', () => {
   it('30 overdue follow-ups: on the first day at most the allowance is sent', async () => {
     const h = harness(); // warm-up week 0: allowance 5

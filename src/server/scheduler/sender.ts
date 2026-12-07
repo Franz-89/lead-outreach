@@ -447,14 +447,18 @@ export class SendLoop {
     if (recipient.unverified) return defer(now.plus({ minutes: UNVERIFIED_RETRY_MIN }), 'recipient-unverified');
 
     const to = lead.email.trim().toLowerCase();
-    const dayStart = iso(now.setZone(SCHEDULE_ZONE).startOf('day'));
-    const already = db
-      .select({ id: sendLog.id })
-      .from(sendLog)
-      .where(and(sql`lower(${sendLog.recipient}) = ${to}`, gte(sendLog.sentAt, dayStart)))
-      .limit(1)
-      .all();
-    if (already.length > 0) return defer(tomorrowWindowStart(now, windows), 'recipient-already-contacted-today');
+    // One cold email per address per day, from any mailbox. Not for replies: the person wrote to us and
+    // an approved answer must not wait a day because the first contact went out earlier today.
+    if (kind !== 'reply') {
+      const dayStart = iso(now.setZone(SCHEDULE_ZONE).startOf('day'));
+      const already = db
+        .select({ id: sendLog.id })
+        .from(sendLog)
+        .where(and(sql`lower(${sendLog.recipient}) = ${to}`, gte(sendLog.sentAt, dayStart)))
+        .limit(1)
+        .all();
+      if (already.length > 0) return defer(tomorrowWindowStart(now, windows), 'recipient-already-contacted-today');
+    }
 
     // Content: approved draft for replies, rotated template otherwise.
     let subject: string;

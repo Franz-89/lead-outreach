@@ -25,7 +25,7 @@ import { TemplateStore } from '../../src/server/templates/store.js';
 import { newTemplateId } from '../../src/server/templates/model.js';
 import { BUILTIN_OPT_OUT } from '../../src/server/templates/render.js';
 import type { AiLike } from '../../src/server/ai/template-gen.js';
-import type { Scheduler } from '../../src/server/health/loop.js';
+import { DNS_INTERVAL_MS, type Scheduler } from '../../src/server/health/loop.js';
 import type { DnsResolver } from '../../src/server/health/dns-checks.js';
 import type { Template, TemplateKind } from '../../src/shared/schemas.js';
 import { BASE, fieldMap, installJira, LOCAL_HEADERS, server, testConfig, type Fake } from '../server/api/harness.js';
@@ -61,6 +61,7 @@ const DAY3 = DAY1.plus({ days: 2 });
 
 const REPLY_CALL = 'possiamo sentirci al telefono?';
 const REPLY_INTERESTED = 'sì, interessati, mandatemi info';
+const REPLY_SUBSTANTIVE = 'Buongiorno, siamo interessati ai vostri servizi: potete spiegarmi come funziona la vostra offerta e a chi è rivolta?';
 const REPLY_THANKS = 'grazie, a posto così';
 const AI_DRAFT = 'Buongiorno, grazie per l’interesse. Vi inviamo volentieri una breve descrizione della nostra offerta.';
 
@@ -282,14 +283,19 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     server.close();
     if (previousDataDir === undefined) delete process.env.LEAD_OUTREACH_DATA_DIR;
     else process.env.LEAD_OUTREACH_DATA_DIR = previousDataDir;
-    rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
   it('1. start: takes the lease, passes the health preflight, syncs the leads', async () => {
     await runtime.start();
     await runtime.idle();
-    // The SMTP verify of the preflight goes to GreenMail; DNS (mx/spf/dkim) comes from the fake resolver.
-    await runtime.health.runDnsChecks(loadSettings().mailboxes[0]!);
+    // The preflight is the Runtime's own health run (start, then the daily timer fired here): the SMTP verify
+    // goes to GreenMail, DNS (mx/spf/dkim) comes from the fake resolver.
+    const checks = () => (db.$client.prepare('select count(*) as n from health_checks').get() as { n: number }).n;
+    const afterStart = checks();
+    expect(afterStart).toBeGreaterThan(0);
+    await fire(DNS_INTERVAL_MS);
+    expect(checks()).toBeGreaterThan(afterStart);
     const light = runtime.health.status(SENDER);
     expect(light.blocked, light.problems.join('; ')).toBe(false);
 
@@ -340,14 +346,14 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
   });
 
   it('3-4. "can we talk on the phone?" with autoMode ON: richiede attenzione, no draft, no send', async () => {
-    await setClock(DAY2);
+    await setClock(DAY1.plus({ minutes: 20 }));
     await deliverReply({
       from: ANNA,
       subject: `Re: ${firstToAnna.subject}`,
       text: REPLY_CALL,
       inReplyTo: firstToAnna.messageId!,
       references: [firstToAnna.messageId!],
-      at: DAY2,
+      at: DAY1.plus({ minutes: 20 }),
     });
     await inboxTick();
     await sendTick();
@@ -371,9 +377,9 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
       text: REPLY_INTERESTED,
       inReplyTo: firstToAnna.messageId!,
       references: [firstToAnna.messageId!],
-      at: DAY2.plus({ minutes: 30 }),
+      at: DAY1.plus({ minutes: 30 }),
     }));
-    await setClock(DAY2.plus({ minutes: 30 }));
+    await setClock(DAY1.plus({ minutes: 30 }));
     await inboxTick();
     await sendTick();
 
@@ -389,7 +395,7 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     expect(await directions(annaKey)).toEqual(['out', 'in', 'in']);
   });
 
-  it('6. approval through the API, then the reply is sent in the thread', async () => {
+  it('6. approval through the API, then the reply is sent in the thread, on the same day as the first contact', async () => {
     const secondId = secondReplyId;
     const res = await app.inject({ method: 'POST', url: '/api/drafts/approve', headers: LOCAL_HEADERS, payload: { issueKeys: [annaKey] } });
     expect(res.statusCode).toBe(200);
@@ -397,7 +403,7 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     expect(draftOf(annaKey).approved).toBe(true);
     expect(await totalDelivered()).toBe(2); // approving queues it; the send tick sends it
 
-    await setClock(DAY2.plus({ hours: 1 }));
+    await setClock(DAY1.plus({ minutes: 40 }));
     await sendTick();
 
     const anna = (await delivered()).anna;
@@ -423,14 +429,14 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
 
   it('7. "thanks, all good": conclusa, nothing is sent', async () => {
     const sentReply = (await delivered()).anna[1]!;
-    await setClock(DAY3);
+    await setClock(DAY2);
     await deliverReply({
       from: ANNA,
       subject: sentReply.subject!,
       text: REPLY_THANKS,
       inReplyTo: sentReply.messageId!,
       references: [firstToAnna.messageId!, sentReply.messageId!],
-      at: DAY3,
+      at: DAY2,
     });
     await inboxTick();
     await sendTick();
@@ -443,24 +449,55 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     expect(await totalDelivered()).toBe(3);
   });
 
-  it('across the whole run: exactly 3 emails, no duplicates, consistent logs, no problems', async () => {
+  it('8. positive control, autoMode ON: a substantive interested reply is approved by the rules and actually sent', async () => {
+    const firstToBruno = (await delivered()).bruno[0]!;
+    await setClock(DAY3);
+    expect(isSubstantive(REPLY_SUBSTANTIVE)).toBe(true);
+    const brunoReplyId = await deliverReply({
+      from: BRUNO,
+      subject: `Re: ${firstToBruno.subject}`,
+      text: REPLY_SUBSTANTIVE,
+      inReplyTo: firstToBruno.messageId!,
+      references: [firstToBruno.messageId!],
+      at: DAY3,
+    });
+    await inboxTick(); // the inbox pass approves the draft by itself and rebuilds the queue
+    expect(aiPrompts).toHaveLength(4);
+    expect(draftOf(brunoKey)).toMatchObject({ approved: true }); // no person approved it
+    expect(status(brunoKey)).toBe('da approvare');
+    expect(await totalDelivered()).toBe(3);
+
+    await sendTick();
+    const bruno = (await delivered()).bruno;
+    expect(bruno).toHaveLength(2);
+    expect(bruno[1]!.inReplyTo).toBe(brunoReplyId);
+    expect(bruno[1]!.text).toContain(AI_DRAFT);
+    expect(headerIds(bruno[1]!.references)).toEqual([firstToBruno.messageId, brunoReplyId]);
+    expect(status(brunoKey)).toBe('in conversazione');
+    expect(hasDraft(brunoKey)).toBe(false);
+    expect(await readFolder(SENDER, 'Drafts')).toHaveLength(0);
+    expect(await directions(brunoKey)).toEqual(['out', 'in', 'out']);
+    expect(await totalDelivered()).toBe(4);
+  });
+
+  it('across the whole run: exactly 4 emails, no duplicates, consistent logs, no problems', async () => {
     const d = await delivered();
     const messages = [...d.anna, ...d.bruno];
-    expect(messages).toHaveLength(3);
+    expect(messages).toHaveLength(4);
     const ids = messages.map((m) => m.messageId);
-    expect(new Set(ids).size).toBe(3);
+    expect(new Set(ids).size).toBe(4);
 
-    // The send log, the Sent folder and the mailboxes agree on the same three Message-IDs.
+    // The send log, the Sent folder and the mailboxes agree on the same four Message-IDs.
     const log = db.select().from(sendLog).all();
-    expect(log.map((r) => r.result)).toEqual(['sent', 'sent', 'sent']);
+    expect(log.map((r) => r.result)).toEqual(['sent', 'sent', 'sent', 'sent']);
     expect(log.map((r) => r.messageId).sort()).toEqual([...ids].sort());
-    expect(log.map((r) => r.kind).sort()).toEqual(['first', 'first', 'reply']);
+    expect(log.map((r) => r.kind).sort()).toEqual(['first', 'first', 'reply', 'reply']);
     expect((await readFolder(SENDER, 'Sent')).map((m) => m.messageId).sort()).toEqual([...ids].sort());
     expect(log.filter((r) => r.recipient === ANNA.toLowerCase())).toHaveLength(2);
-    expect(log.filter((r) => r.recipient === BRUNO.toLowerCase())).toHaveLength(1);
+    expect(log.filter((r) => r.recipient === BRUNO.toLowerCase())).toHaveLength(2);
 
-    // Jira activity comments: Bruno only has the first contact, Anna the whole conversation.
-    expect(await directions(brunoKey)).toEqual(['out']);
+    // Jira activity comments: Bruno has the first contact and the auto-approved answer, Anna the whole conversation.
+    expect(await directions(brunoKey)).toEqual(['out', 'in', 'out']);
     expect(await directions(annaKey)).toEqual(['out', 'in', 'in', 'out', 'in']);
     const annaKinds = (await readActivity(client, annaKey)).map((e) => e.subject);
     expect(annaKinds[0]).toBe('Presentazione first');
@@ -468,11 +505,11 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
 
     // Final states, and the events a webhook or the UI would have seen.
     expect(status(annaKey)).toBe('conclusa');
-    expect(status(brunoKey)).toBe('primo contatto inviato');
+    expect(status(brunoKey)).toBe('in conversazione');
     const types = db.select().from(events).all().map((e) => e.type);
     expect(types).toEqual(expect.arrayContaining(['conversation.needs_attention', 'draft.created', 'conversation.concluded']));
 
     expect(warnings).toEqual([]);
-    expect(aiPrompts).toHaveLength(3); // one analysis per reply, nothing else asked the AI
+    expect(aiPrompts).toHaveLength(4); // one analysis per reply, nothing else asked the AI
   });
 });

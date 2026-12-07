@@ -151,6 +151,19 @@ describe('Runtime', () => {
     await r.runtime.stop();
   });
 
+  it('the health checks of the start and of the daily timer are tracked work: idle() waits for them', async () => {
+    const db = r.runtime.apiDeps().db;
+    const rows = () => (db.$client.prepare('select count(*) as n from health_checks').get() as { n: number }).n;
+    await r.runtime.start();
+    await r.runtime.idle();
+    const afterStart = rows();
+    expect(afterStart).toBeGreaterThan(0);
+    r.scheduler.active(DNS_INTERVAL_MS)[0]!.fn(); // the health loop registers its timer before the prune one
+    await r.runtime.idle();
+    expect(rows()).toBeGreaterThan(afterStart);
+    await r.runtime.stop();
+  });
+
   it('a failing recovery is a warning, not the end of the startup', async () => {
     const key = stuckLead(r.fake);
     server.use(http.put(`${BASE}/rest/api/3/issue/${key}`, () => new HttpResponse(null, { status: 500 })));
