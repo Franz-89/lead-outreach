@@ -747,7 +747,7 @@ Spec §13-bis.
 **File:**
 - Crea: `tests/e2e/full-flow.int.test.ts`, `scripts/seed-test-jira.ts` (crea 10 lead finti nello spazio di prova)
 
-- [ ] **Passo 1:** test end-to-end con GreenMail e Jira finto (msw), con orologio controllato:
+- [x] **Passo 1:** test end-to-end con GreenMail e Jira finto (msw), con orologio controllato:
   1. sincronizzazione dei lead;
   2. invio del primo contatto;
   3. risposta "possiamo sentirci al telefono?";
@@ -755,9 +755,9 @@ Spec §13-bis.
   5. seconda risposta "sì, interessati, mandatemi info": bozza creata;
   6. approvazione e invio;
   7. risposta "grazie, a posto così": stato `conclusa`, nessun invio
-- [ ] **Passo 2:** test → PASSANO (`npm run test:integration`)
+- [x] **Passo 2:** test → PASSANO (`npm run test:integration`)
 - [ ] **Passo 3:** prova manuale sul Jira di prova di Francesco e sulla casella IONOS di prova, inviando solo a indirizzi propri. Verificare commenti, stati e campi in Jira, email in Inviati e in Bozze, e il semaforo
-- [ ] **Passo 4:** commit `test: end-to-end flow`
+- [x] **Passo 4:** commit `test: end-to-end flow`
 
 ### Task 9.2: Documentazione e repository
 
