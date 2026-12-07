@@ -10,6 +10,7 @@ export const leadsCache = sqliteTable('leads_cache', {
   lastName: text('last_name'),
   company: text('company'),
   language: text('language'),
+  country: text('country'),
   source: text('source'),
   outreachStatus: text('outreach_status'),
   nextSendAt: text('next_send_at'),

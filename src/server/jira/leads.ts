@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, notInArray } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { leadsCache } from '../db/schema.js';
 import type { JiraClient } from './client.js';
@@ -70,13 +70,13 @@ function parseLead(spaceKey: string, issueKey: string, fields: Record<string, un
  * Reads the leads of a space from Jira into leads_cache (upsert by issue key). Never writes to Jira:
  * a lead with an email but no status is `da contattare` in the cache only. Leads without a valid
  * email (or with an unrecognised status value) are skipped and counted.
- * The cache has no country column, so `country` is not persisted.
+ * After a complete run, cache rows of the space that were not upserted are removed.
  */
 export async function syncLeads(
   client: JiraClient,
   cfg: SpaceConfig,
   db: Db,
-): Promise<{ added: number; updated: number; skipped: number }> {
+): Promise<{ added: number; updated: number; skipped: number; removed: number }> {
   if (!SPACE_KEY_RE.test(cfg.spaceKey)) throw new Error(`invalid space key: ${cfg.spaceKey}`);
   const map = cfg.fieldMap;
   const fieldIds = [
@@ -88,6 +88,7 @@ export async function syncLeads(
   let added = 0;
   let updated = 0;
   let skipped = 0;
+  const seen: string[] = [];
   const now = new Date().toISOString();
   for await (const issue of client.search(jql, [...fieldIds, 'labels'])) {
     const labels = issue.fields.labels;
@@ -106,6 +107,7 @@ export async function syncLeads(
       lastName: lead.lastName ?? null,
       company: lead.company ?? null,
       language: lead.language ?? null,
+      country: lead.country ?? null,
       source: lead.source ?? null,
       outreachStatus: lead.status,
       nextSendAt: lead.nextSendAt ?? null,
@@ -113,10 +115,18 @@ export async function syncLeads(
       updatedAt: now,
     };
     db.insert(leadsCache).values(row).onConflictDoUpdate({ target: leadsCache.issueKey, set: row }).run();
+    seen.push(lead.issueKey);
     if (exists) updated++;
     else added++;
   }
-  return { added, updated, skipped };
+  // Full-sync semantics: reached only after a complete iteration (a search error throws above).
+  const stale = db
+    .select({ k: leadsCache.issueKey })
+    .from(leadsCache)
+    .where(and(eq(leadsCache.spaceKey, cfg.spaceKey), seen.length ? notInArray(leadsCache.issueKey, seen) : undefined))
+    .all();
+  for (const { k } of stale) db.delete(leadsCache).where(eq(leadsCache.issueKey, k)).run();
+  return { added, updated, skipped, removed: stale.length };
 }
 
 /** Writes the outreach status (and optional schedule/thread ids) to Jira, then mirrors it in the cache row if a db is given. */

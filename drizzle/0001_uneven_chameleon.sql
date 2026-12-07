@@ -1,0 +1,1 @@
+ALTER TABLE `leads_cache` ADD `country` text;

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { eq } from 'drizzle-orm';
 import { JiraClient } from '../../../src/server/jira/client.js';
@@ -70,7 +71,7 @@ describe('syncLeads', () => {
     lead('Bad email', { customfield_1: 'not-an-email' });
 
     const res = await syncLeads(client, cfg, db);
-    expect(res).toEqual({ added: 2, updated: 0, skipped: 2 });
+    expect(res).toEqual({ added: 2, updated: 0, skipped: 2, removed: 0 });
     expect(fake.searchLog[0]).toBe(
       'project = "LO" AND (labels is EMPTY OR labels != lead-outreach-config)',
     );
@@ -83,6 +84,7 @@ describe('syncLeads', () => {
       lastName: 'Rossi',
       company: 'Rossi Srl',
       language: 'it',
+      country: 'IT',
       source: 'fiera',
       outreachStatus: 'follow-up 1',
       nextSendAt: '2026-12-10T08:00:00.000Z',
@@ -97,18 +99,48 @@ describe('syncLeads', () => {
     const a = lead('A', { customfield_1: 'a@x.example', customfield_2: 'Ann' });
     await syncLeads(client, cfg, db);
     a.fields.customfield_2 = 'Anna';
-    expect(await syncLeads(client, cfg, db)).toEqual({ added: 0, updated: 1, skipped: 0 });
+    expect(await syncLeads(client, cfg, db)).toEqual({ added: 0, updated: 1, skipped: 0, removed: 0 });
     expect(db.select().from(leadsCache).all()).toHaveLength(1);
     expect(db.select().from(leadsCache).get()!.firstName).toBe('Anna');
   });
 
   it('skips a lead with an unknown status value', async () => {
     lead('Odd', { customfield_1: 'a@x.example', customfield_8: { value: 'boh' } });
-    expect(await syncLeads(client, cfg, db)).toEqual({ added: 0, updated: 0, skipped: 1 });
+    expect(await syncLeads(client, cfg, db)).toEqual({ added: 0, updated: 0, skipped: 1, removed: 0 });
   });
 
   it('rejects an invalid space key', async () => {
     await expect(syncLeads(client, { ...cfg, spaceKey: 'LO" OR 1=1' }, db)).rejects.toThrow(/invalid space key/);
+  });
+});
+
+describe('syncLeads stale rows', () => {
+  it('removes leads deleted in Jira, that lost their email, or from other state; keeps other spaces', async () => {
+    const a = lead('A', { customfield_1: 'a@x.example' });
+    const b = lead('B', { customfield_1: 'b@x.example' });
+    const c = lead('C', { customfield_1: 'c@x.example' });
+    await syncLeads(client, cfg, db);
+    db.insert(leadsCache).values({ issueKey: 'XX-1', spaceKey: 'XX', updatedAt: 'n' }).run();
+    fake.issues.splice(fake.issues.indexOf(a), 1);
+    b.fields.customfield_1 = '';
+    expect(await syncLeads(client, cfg, db)).toEqual({ added: 0, updated: 1, skipped: 1, removed: 2 });
+    expect(db.select().from(leadsCache).all().map((r) => r.issueKey).sort()).toEqual([c.key, 'XX-1'].sort());
+  });
+
+  it('removes everything of the space when no lead remains', async () => {
+    const a = lead('A', { customfield_1: 'a@x.example' });
+    await syncLeads(client, cfg, db);
+    fake.issues.splice(fake.issues.indexOf(a), 1);
+    expect(await syncLeads(client, cfg, db)).toMatchObject({ removed: 1 });
+    expect(db.select().from(leadsCache).all()).toHaveLength(0);
+  });
+
+  it('removes nothing when the search fails midway', async () => {
+    lead('A', { customfield_1: 'a@x.example' });
+    await syncLeads(client, cfg, db);
+    server.use(http.post(`${BASE}/rest/api/3/search/jql`, () => new HttpResponse(null, { status: 400 })));
+    await expect(syncLeads(client, cfg, db)).rejects.toThrow();
+    expect(db.select().from(leadsCache).all()).toHaveLength(1);
   });
 });
 
