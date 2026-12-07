@@ -7,8 +7,7 @@ import type { AiLike } from '../ai/template-gen.js';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
 import { inboundLog, inboundRetry, leadsCache, mailboxState, queue, sendLog } from '../db/schema.js';
-import { adfToText, findPanelMarker } from '../jira/adf.js';
-import { logActivity } from '../jira/activity.js';
+import { isSentEmail, logActivity, readActivityWithText } from '../jira/activity.js';
 import { JiraError, type JiraClient } from '../jira/client.js';
 import { parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { addExclusion } from '../jira/space-config.js';
@@ -727,20 +726,13 @@ function extractIds(references: string | string[] | undefined): string[] {
   return text.match(ID_PATTERN) ?? [];
 }
 
-/** Our earlier emails on the lead (newest last) and whether this reply is already logged, from the Jira comments. */
+/**
+ * Our earlier emails on the lead (newest last) and whether this reply is already logged, from the Jira comments.
+ * Only real sent emails count as ours: notes and audit entries are never shown to the AI.
+ */
 async function scanThread(client: JiraClient, issueKey: string, key: string): Promise<{ ours: string[]; logged: boolean }> {
-  const ours: string[] = [];
-  let logged = false;
-  for await (const comment of client.listComments(issueKey)) {
-    const marker = findPanelMarker(comment.body) as { direction?: unknown; messageId?: unknown } | null;
-    if (!marker) continue;
-    if (marker.direction === 'in' && marker.messageId === key) logged = true;
-    if (marker.direction !== 'out') continue;
-    const lines = adfToText(comment.body)
-      .split('\n')
-      .filter((l) => !l.startsWith('[Lead Outreach]') && !l.startsWith('Oggetto:') && !l.startsWith('lead-outreach:'));
-    const text = lines.join('\n').trim();
-    if (text) ours.push(text);
-  }
+  const entries = await readActivityWithText(client, issueKey);
+  const logged = entries.some((e) => e.direction === 'in' && e.messageId === key);
+  const ours = entries.filter((e) => isSentEmail(e) && e.text !== '').map((e) => e.text);
   return { ours: ours.slice(-MAX_OUR_TEXTS), logged };
 }

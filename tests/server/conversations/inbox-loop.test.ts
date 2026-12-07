@@ -12,6 +12,7 @@ import { openDb, type Db } from '../../../src/server/db/index.js';
 import { EventBus, listEventsSince, type AppEvent } from '../../../src/server/events/bus.js';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { readExclusions } from '../../../src/server/jira/space-config.js';
+import { logActivity } from '../../../src/server/jira/activity.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import type { AiLike } from '../../../src/server/ai/template-gen.js';
 import { createFakeJira } from '../../helpers/fake-jira.js';
@@ -291,6 +292,19 @@ describe('InboxLoop', () => {
     h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa, possiamo fare una chiamata domani mattina per parlarne meglio?' }) }];
     await h.loop.tick();
     expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false, hold: 'keyword' });
+  });
+
+  it('gives the AI only the emails we sent, never notes or audit entries', async () => {
+    const h = harness();
+    await logActivity(client, h.issue.key, { direction: 'out', at: '2026-12-01T09:00:00.000Z', subject: 'Proposta', body: 'OUR-EMAIL-TEXT', messageId: OUR_ID });
+    await logActivity(client, h.issue.key, { direction: 'out', at: '2026-12-01T10:00:00.000Z', subject: 'Azione MCP', body: 'AUDIT-TEXT', messageId: 'n/a', note: 'azione da IA esterna' });
+    await logActivity(client, h.issue.key, { direction: 'out', at: '2026-12-01T11:00:00.000Z', subject: 'Invio non confermato', body: 'UNCONFIRMED-TEXT', messageId: '<lo.zzzzzzzzzzzzzzzzzzzzzzzzzz@example.com>', note: 'invio non confermato' });
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(h.prompts).toHaveLength(1);
+    expect(h.prompts[0]).toContain('OUR-EMAIL-TEXT');
+    expect(h.prompts[0]).not.toContain('AUDIT-TEXT');
+    expect(h.prompts[0]).not.toContain('UNCONFIRMED-TEXT');
   });
 
   it('auto mode: a call or meeting request is never auto-sent', async () => {

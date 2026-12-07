@@ -14,7 +14,7 @@ import {
 } from '../conversations/drafts.js';
 import { detectReplyLanguage } from '../conversations/reply-language.js';
 import { queue } from '../db/schema.js';
-import { readActivityWithText } from '../jira/activity.js';
+import { isSentEmail, readActivityWithText } from '../jira/activity.js';
 import { JiraError } from '../jira/client.js';
 import { emitLeadTransition } from '../events/bus.js';
 import { setLeadStatus } from '../jira/leads.js';
@@ -148,7 +148,7 @@ export async function regenerateDraft(deps: ApiDeps, issueKey: string, operatorH
     throw new HttpError(409, 'inbound-not-recoverable', 'Il testo della risposta ricevuta non è disponibile in Jira: impossibile rigenerare la bozza');
   }
   const ours = thread
-    .filter((e) => e.direction === 'out' && e.messageId !== 'n/a' && e.note === undefined && e.text !== '')
+    .filter((e) => isSentEmail(e) && e.text !== '')
     .slice(-MAX_OUR_TEXTS)
     .map((e) => e.text);
   const language = detectReplyLanguage(inbound.text, draft.language);
