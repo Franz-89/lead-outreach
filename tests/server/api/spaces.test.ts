@@ -1,0 +1,85 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { readSpaceConfig } from '../../../src/server/jira/space-config.js';
+import { makeHarness, server } from './harness.js';
+
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+describe('space routes', () => {
+  it('PUT /spaces/:key/config rejects hardCap 100 (the maximum is 40) and writes nothing', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const res = await h.inject('PUT', '/api/spaces/LO/config', { limits: { hardCap: 100 } });
+    expect(res.status).toBe(400);
+    expect(res.json.error).toBe('validation');
+    expect(res.json.issues.some((i: { path: string }) => i.path === 'limits.hardCap')).toBe(true);
+    expect((await readSpaceConfig(h.client, 'LO'))?.limits.hardCap).toBe(40);
+    expect(h.runtime.calls).not.toContain('refresh LO');
+  });
+
+  it('PUT merges a partial change, keeps the rest and tells the runtime', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const res = await h.inject('PUT', '/api/spaces/LO/config', { autoMode: true, limits: { dailyCap: 15 } });
+    expect(res.status).toBe(200);
+    const stored = await readSpaceConfig(h.client, 'LO');
+    expect(stored).toMatchObject({ autoMode: true, company: 'Acme', limits: { dailyCap: 15, hardCap: 40, delaySec: [90, 420] } });
+    expect(h.runtime.calls).toContain('refresh LO');
+  });
+
+  it('PUT rejects unknown keys, a wrong space key and a bad value', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { nonsense: 1 })).status).toBe(400);
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { spaceKey: 'OTHER' })).status).toBe(400);
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { limits: { windows: [['12:00', '09:00']] } })).status).toBe(400);
+    expect((await h.inject('PUT', '/api/spaces/lo/config', {})).status).toBe(400);
+    expect((await h.inject('PUT', '/api/spaces/ZZ/config', { autoMode: true })).status).toBe(404);
+  });
+
+  it('GET /spaces/:key/config returns the config, 404 when absent', async () => {
+    const h = await makeHarness();
+    expect((await h.inject('GET', '/api/spaces/LO/config')).status).toBe(404);
+    h.seedSpace();
+    const res = await h.inject('GET', '/api/spaces/LO/config');
+    expect(res.json.config).toMatchObject({ spaceKey: 'LO', company: 'Acme' });
+  });
+
+  it('GET /spaces lists the Jira spaces with their configuration state', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    h.runtimeState.current = { lease: { machineId: 'machine-1', machineName: 'test-pc', expiresAt: '2026-12-07T10:10:00Z', acquiredAt: '2026-12-07T10:00:00Z' }, heldByThisPc: true, paused: true };
+    const res = await h.inject('GET', '/api/spaces');
+    expect(res.status).toBe(200);
+    expect(res.json.spaces).toEqual([
+      { key: 'LO', name: 'Leads', configured: true, company: 'Acme', mailbox: 'sender@example.com', autoMode: false, paused: true, heldByThisPc: true, leaseHolder: { machineName: 'test-pc', expiresAt: '2026-12-07T10:10:00Z' } },
+      { key: 'XX', name: 'Other', configured: false },
+    ]);
+  });
+
+  it('lease/take: 200 when taken, 409 with the holder when not takeable', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    expect((await h.inject('POST', '/api/spaces/LO/lease/take')).status).toBe(200);
+    h.runtimeState.current = { lease: { machineId: 'other', machineName: 'altro-pc', expiresAt: '2030-01-01T00:00:00Z', acquiredAt: '2029-01-01T00:00:00Z' }, heldByThisPc: false, paused: false };
+    const res = await h.inject('POST', '/api/spaces/LO/lease/take');
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe('lease-not-takeable');
+    expect(res.json.message).toContain('altro-pc');
+  });
+
+  it('pause and resume go to the runtime', async () => {
+    const h = await makeHarness();
+    expect((await h.inject('POST', '/api/spaces/LO/pause')).json).toEqual({ paused: true });
+    expect((await h.inject('POST', '/api/spaces/LO/resume')).json).toEqual({ paused: false });
+    expect(h.runtime.calls).toEqual(['pause LO', 'resume LO']);
+  });
+
+  it('answers 409 jira-not-configured while Jira is not set up', async () => {
+    const h = await makeHarness({ jira: false });
+    const res = await h.inject('GET', '/api/spaces/LO/config');
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe('jira-not-configured');
+  });
+});

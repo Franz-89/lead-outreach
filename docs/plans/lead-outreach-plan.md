@@ -609,15 +609,15 @@
   - Le password arrivano solo in `POST /setup/mailboxes` e vanno subito nel portachiavi. Nessuna risposta le contiene mai.
   - Un'approvazione fatta da un PC senza incarico salva lo stato in Jira: il lead resta `da approvare` con `lead-outreach.draft.approved = true`. Il PC incaricato la esegue al suo `rebuildQueue`.
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - `POST /drafts/approve` con 3 chiavi segna approvate tutte e 3;
   - nessuna risposta API contiene il campo `password`;
   - `PUT /spaces/:key/config` con `hardCap: 100` viene rifiutato (massimo 40);
   - `POST /setup/spaces/:key/apply` senza conferma (`confirm: true`) viene rifiutato
 - [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: http api and runtime wiring`
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: http api and runtime wiring`
 
 ### Task 8.2: Interfaccia
 

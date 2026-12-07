@@ -1,0 +1,86 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { logActivity } from '../../../src/server/jira/activity.js';
+import { draftOf, makeHarness, server } from './harness.js';
+
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
+
+const PASSWORD = 'pw-never-echo-0451';
+const TOKEN = 'tok-never-echo-0451';
+
+/** Every key at any depth of a parsed JSON value. */
+function keysOf(value: unknown, out: string[] = []): string[] {
+  if (Array.isArray(value)) for (const v of value) keysOf(v, out);
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      out.push(k);
+      keysOf(v, out);
+    }
+  }
+  return out;
+}
+
+describe('no secret ever leaves through the API', () => {
+  it('walks every route: no response has a password key or contains a password or token value', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const { key } = h.seedLead({ draft: draftOf() });
+    h.seedLead({ status: 'conclusa' });
+    await logActivity(h.client, key, { direction: 'in', at: '2026-12-02T09:00:00Z', subject: 'Re: Proposta', body: 'Interessante, mi spieghi di più per favore?', messageId: '<reply-1@example.it>' });
+    await h.secrets.set('jira-token', TOKEN);
+    await h.secrets.set('mailbox:sender@example.com', PASSWORD);
+
+    const requests: [string, string, unknown?][] = [
+      ['GET', '/api/health'],
+      ['POST', '/api/setup/jira/test', { baseUrl: 'https://example.atlassian.net', email: 'me@example.com', token: TOKEN }],
+      ['POST', '/api/setup/jira', { baseUrl: 'https://example.atlassian.net', email: 'me@example.com', token: TOKEN }],
+      ['POST', '/api/setup/ai/test', { provider: 'claude' }],
+      ['POST', '/api/setup/mailboxes', { address: 'new@example.com', displayName: 'Nuova', password: PASSWORD }],
+      ['POST', '/api/setup/mailboxes', { address: 'bad', displayName: 'Nuova', password: PASSWORD }],
+      ['POST', '/api/setup/mailboxes/sender@example.com/test'],
+      ['GET', '/api/setup/spaces/LO/plan'],
+      ['POST', '/api/setup/spaces/LO/apply', { confirm: true, company: 'Acme', mailbox: 'sender@example.com', defaultLanguage: 'it', fieldMap: { email: 'customfield_1' } }],
+      ['POST', '/api/setup/spaces/LO/apply', { company: 'Acme', password: PASSWORD }],
+      ['GET', '/api/spaces'],
+      ['GET', '/api/spaces/LO/config'],
+      ['PUT', '/api/spaces/LO/config', { autoMode: false }],
+      ['POST', '/api/spaces/LO/lease/take'],
+      ['POST', '/api/spaces/LO/pause'],
+      ['POST', '/api/spaces/LO/resume'],
+      ['GET', '/api/spaces/LO/conversations'],
+      ['GET', `/api/conversations/${key}`],
+      ['POST', `/api/conversations/${key}/seen`],
+      ['PUT', `/api/drafts/${key}`, { body: 'Nuovo testo.' }],
+      ['POST', '/api/drafts/approve', { issueKeys: [key] }],
+      ['POST', `/api/drafts/${key}/regenerate`],
+      ['POST', `/api/drafts/${key}/discard`],
+      ['GET', '/api/spaces/LO/queue'],
+      ['GET', '/api/spaces/LO/templates'],
+      ['PUT', '/api/spaces/LO/templates', { language: 'it', templates: [] }],
+      ['POST', '/api/spaces/LO/templates/generate', { kind: 'first', language: 'it' }],
+      ['GET', '/api/jobs/1'],
+      ['GET', '/api/health/mailboxes'],
+      ['POST', '/api/health/mailboxes/sender@example.com/unblock'],
+      ['GET', '/api/spaces/LO/badges'],
+      ['GET', '/api/settings'],
+      ['PUT', '/api/settings/ai', { provider: 'claude' }],
+      ['GET', '/api/no-such-route'],
+    ];
+    const statuses: Record<string, number> = {};
+    for (const [method, url, body] of requests) {
+      const res = await h.inject(method, url, body);
+      statuses[`${method} ${url}`] = res.status;
+      const label = `${method} ${url} (${res.status})`;
+      expect(res.raw, label).not.toContain(PASSWORD);
+      expect(res.raw, label).not.toContain(TOKEN);
+      expect(keysOf(res.json).filter((k) => /password|token|secret/i.test(k)), label).toEqual([]);
+    }
+    // The walk is only meaningful if the routes were really exercised.
+    expect(statuses['POST /api/setup/mailboxes/sender@example.com/test']).toBe(200);
+    expect(statuses['GET /api/settings']).toBe(200);
+    expect(statuses['POST /api/setup/mailboxes']).toBeDefined();
+    expect(Object.values(statuses).filter((s) => s === 200).length).toBeGreaterThanOrEqual(20);
+    expect(JSON.stringify(h.settings.current)).not.toMatch(/pw-never|tok-never/);
+  });
+});

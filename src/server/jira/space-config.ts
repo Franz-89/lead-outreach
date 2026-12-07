@@ -29,7 +29,7 @@ export type FieldMap = z.infer<typeof fieldMapSchema>;
 export const limitsSchema = z
   .object({
   dailyCap: z.number().int().positive().default(20),
-  hardCap: z.number().int().positive().default(40),
+  hardCap: z.number().int().positive().max(40).default(40),
   warmup: z.array(z.number().int().positive()).default([5, 8, 12, 16, 20]),
   delaySec: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).default([90, 420]),
   windows: z

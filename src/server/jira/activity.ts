@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { JiraClient } from './client.js';
-import { ACTIVITY_MARKER, adfDoc, adfHeading, adfInfoPanel, adfParagraph, findPanelMarker, textToAdf } from './adf.js';
+import { ACTIVITY_MARKER, adfDoc, adfToText, adfHeading, adfInfoPanel, adfParagraph, findPanelMarker, textToAdf } from './adf.js';
 
 const MAX_BODY_CHARS = 5000;
 
@@ -13,7 +13,7 @@ export interface ActivityInput {
   note?: string;
 }
 
-const activityEntrySchema = z.object({
+export const activityEntrySchema = z.object({
   v: z.literal(1),
   direction: z.enum(['out', 'in']),
   at: z.string().min(1),
@@ -53,6 +53,27 @@ export async function readActivity(client: JiraClient, issueKey: string): Promis
   for await (const comment of client.listComments(issueKey)) {
     const parsed = activityEntrySchema.safeParse(findPanelMarker(comment.body));
     if (parsed.success) entries.push(parsed.data);
+  }
+  return entries.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+const HEADER_PREFIXES = ['[Lead Outreach]', 'Oggetto:', ACTIVITY_MARKER];
+
+/** Like `readActivity`, with the plain text of each comment (heading, subject line and marker panel removed). */
+export async function readActivityWithText(
+  client: JiraClient,
+  issueKey: string,
+): Promise<(ActivityEntry & { text: string })[]> {
+  const entries: (ActivityEntry & { text: string })[] = [];
+  for await (const comment of client.listComments(issueKey)) {
+    const parsed = activityEntrySchema.safeParse(findPanelMarker(comment.body));
+    if (!parsed.success) continue;
+    const text = adfToText(comment.body)
+      .split('\n')
+      .filter((line) => !HEADER_PREFIXES.some((prefix) => line.startsWith(prefix)))
+      .join('\n')
+      .trim();
+    entries.push({ ...parsed.data, text });
   }
   return entries.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }

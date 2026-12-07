@@ -1,0 +1,117 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { z } from 'zod';
+import { fieldMapSchema, readSpaceConfig, spaceConfigSchema, writeSpaceConfig } from '../jira/space-config.js';
+import { HttpError, type ApiDeps } from './deps.js';
+import { parse, spaceKeyParams } from './errors.js';
+import { requireConfig } from './leads.js';
+
+const configPatch = z.strictObject({
+  spaceKey: z.string().optional(),
+  company: z.string().min(1).optional(),
+  mailbox: z.email().optional(),
+  defaultLanguage: z.string().regex(/^[a-z]{2}$/).optional(),
+  autoMode: z.boolean().optional(),
+  skipRoleAddresses: z.boolean().optional(),
+  offer: z.string().optional(),
+  /** Values are checked by `spaceConfigSchema` after merging (hard cap at most 40, windows, ...). */
+  limits: z
+    .strictObject({
+      dailyCap: z.unknown().optional(),
+      hardCap: z.unknown().optional(),
+      warmup: z.unknown().optional(),
+      delaySec: z.unknown().optional(),
+      windows: z.unknown().optional(),
+      followUpDays: z.unknown().optional(),
+    })
+    .optional(),
+  fieldMap: fieldMapSchema.partial().optional(),
+});
+
+const defined = <T extends object>(o: T | undefined): Partial<T> =>
+  Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined)) as Partial<T>;
+
+export const spaceRoutes =
+  (deps: ApiDeps): FastifyPluginAsync =>
+  async (app) => {
+    app.get('/spaces', async () => {
+      const client = deps.jira();
+      const spaces = [];
+      for (const space of await client.listSpaces()) {
+        const entry: Record<string, unknown> = { key: space.key, name: space.name, configured: false };
+        try {
+          const cfg = await readSpaceConfig(client, space.key);
+          if (cfg) {
+            const state = await deps.runtime.state(space.key);
+            Object.assign(entry, {
+              configured: true,
+              company: cfg.company,
+              mailbox: cfg.mailbox,
+              autoMode: cfg.autoMode,
+              paused: state.paused,
+              heldByThisPc: state.heldByThisPc,
+              leaseHolder: state.lease ? { machineName: state.lease.machineName, expiresAt: state.lease.expiresAt } : null,
+            });
+          }
+        } catch (err) {
+          // One broken space must not hide the others.
+          entry.error = err instanceof Error ? err.message : 'errore sconosciuto';
+        }
+        spaces.push(entry);
+      }
+      return { spaces };
+    });
+
+    app.get('/spaces/:key/config', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      return { config: await requireConfig(deps.jira(), key) };
+    });
+
+    app.put('/spaces/:key/config', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const patch = parse(configPatch, req.body);
+      if (patch.spaceKey !== undefined && patch.spaceKey !== key) {
+        throw new HttpError(400, 'validation', 'spaceKey does not match the URL');
+      }
+      const client = deps.jira();
+      const current = await requireConfig(client, key);
+      const { limits, fieldMap, ...top } = patch;
+      const next = spaceConfigSchema.parse({
+        ...current,
+        ...defined(top),
+        spaceKey: key,
+        limits: { ...current.limits, ...defined(limits) },
+        fieldMap: { ...current.fieldMap, ...defined(fieldMap) },
+      });
+      await writeSpaceConfig(client, key, next);
+      await deps.runtime.refreshSpace(key);
+      return { config: next };
+    });
+
+    app.post('/spaces/:key/lease/take', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const { ok, state } = await deps.runtime.takeLease(key);
+      if (!ok) {
+        const holder = state.lease;
+        throw new HttpError(
+          409,
+          'lease-not-takeable',
+          holder
+            ? `L'incarico è del PC ${holder.machineName} fino a ${holder.expiresAt}: si può prendere 15 minuti dopo la scadenza, oppure quel PC deve passarlo.`
+            : 'Impossibile prendere l’incarico: lo spazio non è configurato.',
+        );
+      }
+      return { ok: true, state };
+    });
+
+    app.post('/spaces/:key/pause', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      await deps.runtime.pause(key);
+      return { paused: true };
+    });
+
+    app.post('/spaces/:key/resume', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      await deps.runtime.resume(key);
+      return { paused: false };
+    });
+  };

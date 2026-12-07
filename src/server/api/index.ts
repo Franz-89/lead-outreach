@@ -1,0 +1,28 @@
+import type { FastifyInstance } from 'fastify';
+import type { ApiDeps } from './deps.js';
+import { conversationRoutes } from './conversations.js';
+import { draftRoutes } from './drafts.js';
+import { installErrorHandler } from './errors.js';
+import { healthRoutes } from './health.js';
+import { queueRoutes } from './queue.js';
+import { settingsRoutes } from './settings.js';
+import { setupRoutes } from './setup.js';
+import { spaceRoutes } from './spaces.js';
+import { templateRoutes } from './templates.js';
+
+/** Registers every JSON route under `/api`. */
+export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<void> {
+  installErrorHandler(app);
+  for (const routes of [
+    setupRoutes,
+    spaceRoutes,
+    conversationRoutes,
+    draftRoutes,
+    queueRoutes,
+    templateRoutes,
+    healthRoutes,
+    settingsRoutes,
+  ]) {
+    await app.register(routes(deps), { prefix: '/api' });
+  }
+}

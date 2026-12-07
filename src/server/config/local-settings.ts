@@ -24,6 +24,8 @@ export const LocalSettingsSchema = z
     jira: z.object({ baseUrl: z.string().min(1), email: z.string().min(1) }).strict().optional(),
     ai: z.object({ provider: z.enum(['claude', 'codex']) }).strict().default({ provider: 'claude' }),
     mailboxes: z.array(MailboxLocalSchema).default([]),
+    /** Spaces whose sending this PC paused by hand; the pause survives a restart. */
+    pausedSpaces: z.array(z.string()).optional(),
   })
   .strict();
 
