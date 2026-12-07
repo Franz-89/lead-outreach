@@ -1,12 +1,12 @@
-import { and, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
-import { sendLog } from '../db/schema.js';
+import { leadsCache, sendLog } from '../db/schema.js';
 import type { DnsResolver } from '../health/dns-checks.js';
 import { checkRecipient } from '../health/recipient.js';
 import type { HealthService } from '../health/service.js';
-import { logActivity } from '../jira/activity.js';
+import { logActivity, readActivity } from '../jira/activity.js';
 import type { JiraClient } from '../jira/client.js';
 import { parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { readExclusions as readExclusionsDefault, type Exclusion, type SpaceConfig } from '../jira/space-config.js';
@@ -83,6 +83,10 @@ export interface TickResult {
   skipped: { spaceKey: string; issueKey: string; reason: string }[];
   /** Problems that happened after the email left (copy to Sent, Jira writes): the email is NOT retried. */
   warnings: string[];
+  /** Leads whose post-send finalization (status + next schedule) was completed this tick. */
+  finalized: string[];
+  /** True when another tick or rebuild was already running: nothing was done. */
+  busy?: true;
 }
 
 type Outcome = 'sent' | 'failed' | 'skipped';
@@ -106,12 +110,71 @@ function tomorrowWindowStart(now: DateTime, windows: SpaceConfig['limits']['wind
   return nextWindowStart(now.setZone(SCHEDULE_ZONE).plus({ days: 1 }).startOf('day'), windows);
 }
 
+type SendKind = Exclude<QueueKind, 'close'>;
+
+function nextState(kind: SendKind, at: DateTime, cfg: SpaceConfig): { status: OutreachStatus; nextSendAt?: string } {
+  const { followUpDays, windows } = cfg.limits;
+  switch (kind) {
+    case 'first':
+      return { status: 'primo contatto inviato', nextSendAt: iso(planFollowUp(at, 1, followUpDays, windows)) };
+    case 'followup1':
+      return { status: 'follow-up 1', nextSendAt: iso(planFollowUp(at, 2, followUpDays, windows)) };
+    case 'followup2':
+      return { status: 'follow-up 2', nextSendAt: iso(planClose(at)) };
+    case 'reply':
+      return { status: 'in conversazione' };
+  }
+}
+
+/** Idempotent step 8: next status and next schedule, computed from the time of the send. */
+async function applyNextState(client: JiraClient, db: Db, cfg: SpaceConfig, issueKey: string, kind: SendKind, sentAt: DateTime): Promise<void> {
+  const next = nextState(kind, sentAt, cfg);
+  await setLeadStatus(client, cfg, issueKey, next.status, next.nextSendAt ? { nextSendAt: next.nextSendAt } : {}, db);
+}
+
+/**
+ * Completes a send whose confirmation never reached Jira: logs the activity (unless the comment already
+ * exists) and writes the next status and schedule. Does nothing but resync the cache when the lead is
+ * no longer `invio in corso` in Jira (somebody else moved it). Throws on Jira errors: callers retry.
+ */
+export async function finalizeSent(
+  client: JiraClient,
+  db: Db,
+  cfg: SpaceConfig,
+  row: typeof sendLog.$inferSelect,
+  pending?: { subject: string; text: string },
+): Promise<void> {
+  const issue = await client.getIssue(row.issueKey, [cfg.fieldMap.outreachStatus]);
+  const raw = issue.fields[cfg.fieldMap.outreachStatus];
+  const status = typeof raw === 'object' && raw !== null && 'value' in raw ? raw.value : raw;
+  if (status !== 'invio in corso') {
+    if (typeof status === 'string') {
+      db.update(leadsCache).set({ outreachStatus: status }).where(eq(leadsCache.issueKey, row.issueKey)).run();
+    }
+    return;
+  }
+  const logged = (await readActivity(client, row.issueKey)).some((e) => e.messageId === row.messageId);
+  if (!logged) {
+    await logActivity(client, row.issueKey, {
+      direction: 'out',
+      at: row.sentAt,
+      subject: pending?.subject ?? '(oggetto non disponibile)',
+      body: pending?.text ?? '(testo non disponibile: registrazione ritardata)',
+      messageId: row.messageId,
+    });
+  }
+  await applyNextState(client, db, cfg, row.issueKey, row.kind as SendKind, DateTime.fromISO(row.sentAt));
+}
+
 /**
  * The at-most-once send loop. One `tick` sends at most one email per mailbox, preferring approved
  * replies, then follow-ups, then first contacts. Every external dependency is injected.
  */
 export class SendLoop {
   private readonly rng: () => number;
+  private running = false;
+  /** Content of sent emails whose Jira activity comment failed, for the retry. */
+  private readonly pendingActivity = new Map<string, { subject: string; text: string }>();
   private readonly gaps = new Map<string, number>();
   private readonly spaces = new Map<string, SpaceRuntime>();
 
@@ -122,6 +185,21 @@ export class SendLoop {
 
   /** Rebuilds the queue from the lead cache and the approved drafts of every space this loop serves. */
   async rebuild(now: DateTime): Promise<number> {
+    return (await this.exclusive(() => this.doRebuild(now))) ?? 0;
+  }
+
+  /** Runs `fn` unless a tick or rebuild is in flight (they share one flag); returns undefined when busy. */
+  private async exclusive<T>(fn: () => Promise<T>): Promise<T | undefined> {
+    if (this.running) return undefined;
+    this.running = true;
+    try {
+      return await fn();
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async doRebuild(now: DateTime): Promise<number> {
     const source = this.deps.drafts ?? noDrafts;
     const leads: Lead[] = [];
     const drafts: ApprovedDraft[] = [];
@@ -133,7 +211,13 @@ export class SendLoop {
   }
 
   async tick(now: DateTime): Promise<TickResult> {
-    const result: TickResult = { sent: [], closed: [], skipped: [], warnings: [] };
+    return (
+      (await this.exclusive(() => this.doTick(now))) ?? { sent: [], closed: [], skipped: [], warnings: [], finalized: [], busy: true }
+    );
+  }
+
+  private async doTick(now: DateTime): Promise<TickResult> {
+    const result: TickResult = { sent: [], closed: [], skipped: [], warnings: [], finalized: [] };
     const leaseOk = new Map<string, boolean>();
     const hasLease = async (spaceKey: string): Promise<boolean> => {
       let ok = leaseOk.get(spaceKey);
@@ -143,6 +227,8 @@ export class SendLoop {
       }
       return ok;
     };
+
+    await this.finalizePending(result, hasLease);
 
     const items = dueItems(this.deps.db, [...this.spaces.keys()], now);
     const byMailbox = new Map<string, QueueRow[]>();
@@ -181,6 +267,29 @@ export class SendLoop {
       }
     }
     return result;
+  }
+
+  /** Retries step 8 for emails already sent whose lead is still `invio in corso` in the cache. */
+  private async finalizePending(
+    result: TickResult,
+    hasLease: (spaceKey: string) => Promise<boolean>,
+  ): Promise<void> {
+    const { db, client } = this.deps;
+    const stuck = db.select().from(leadsCache).where(eq(leadsCache.outreachStatus, 'invio in corso')).all();
+    for (const lead of stuck) {
+      const space = this.spaces.get(lead.spaceKey);
+      if (!space) continue;
+      const row = db.select().from(sendLog).where(eq(sendLog.issueKey, lead.issueKey)).orderBy(desc(sendLog.id)).limit(1).get();
+      if (row?.result !== 'sent') continue; // claimed = in flight, failed = needs a person
+      if (!(await hasLease(lead.spaceKey))) continue;
+      try {
+        await finalizeSent(client, db, space.cfg, row, this.pendingActivity.get(row.messageId));
+        this.pendingActivity.delete(row.messageId);
+        result.finalized.push(lead.issueKey);
+      } catch (err) {
+        result.warnings.push(`${lead.issueKey}: finalization retry failed: ${message(err)}`);
+      }
+    }
   }
 
   private mailboxOf(item: QueueRow): string | undefined {
@@ -443,29 +552,15 @@ export class SendLoop {
     try {
       await logActivity(client, lead.issueKey, { direction: 'out', at: sentAt, subject, body: text, messageId }); // step 7
     } catch (err) {
+      this.pendingActivity.set(messageId, { subject, text });
       result.warnings.push(`${lead.issueKey}: activity log failed: ${message(err)}`);
     }
     try {
-      const next = this.nextState(kind, now, cfg);
-      await setLeadStatus(client, cfg, lead.issueKey, next.status, next.nextSendAt ? { nextSendAt: next.nextSendAt } : {}, db); // step 8
+      await applyNextState(client, db, cfg, lead.issueKey, kind, now); // step 8
     } catch (err) {
-      result.warnings.push(`${lead.issueKey}: status update failed (lead stays "invio in corso"): ${message(err)}`);
+      result.warnings.push(`${lead.issueKey}: status update failed, retried on the next tick: ${message(err)}`);
     }
     return 'sent';
-  }
-
-  private nextState(kind: Exclude<QueueKind, 'close'>, now: DateTime, cfg: SpaceConfig): { status: OutreachStatus; nextSendAt?: string } {
-    const { followUpDays, windows } = cfg.limits;
-    switch (kind) {
-      case 'first':
-        return { status: 'primo contatto inviato', nextSendAt: iso(planFollowUp(now, 1, followUpDays, windows)) };
-      case 'followup1':
-        return { status: 'follow-up 1', nextSendAt: iso(planFollowUp(now, 2, followUpDays, windows)) };
-      case 'followup2':
-        return { status: 'follow-up 2', nextSendAt: iso(planClose(now)) };
-      case 'reply':
-        return { status: 'in conversazione' };
-    }
   }
 
   /** Puts the lead in `richiede attenzione` and leaves the reason as a Jira comment. Best effort. */
@@ -499,7 +594,8 @@ export class SendLoop {
 
 /**
  * At startup: leads left in `invio in corso` (the app died between the claim and the confirmation)
- * go to `richiede attenzione`, to be checked in the Sent folder. Returns the issue keys touched.
+ * go to `richiede attenzione`, to be checked in the Sent folder. When the local send_log shows the claimed
+ * message as `sent`, the lead is finalized instead. Returns the issue keys touched.
  */
 export async function recoverClaims(client: JiraClient, cfg: SpaceConfig, db?: Db, now: DateTime = DateTime.utc()): Promise<string[]> {
   const map = cfg.fieldMap;
@@ -515,6 +611,14 @@ export async function recoverClaims(client: JiraClient, cfg: SpaceConfig, db?: D
     stuck.push({ key: issue.key, lastMessageId: threads.map((t) => t.trim()).filter(Boolean).at(-1) ?? 'n/a' });
   }
   for (const { key, lastMessageId } of stuck) {
+    // The email did leave (local send_log says so): finish the bookkeeping instead of flagging.
+    const sent = db
+      ? db.select().from(sendLog).where(and(eq(sendLog.messageId, lastMessageId), eq(sendLog.result, 'sent'))).get()
+      : undefined;
+    if (sent) {
+      await finalizeSent(client, db!, cfg, sent);
+      continue;
+    }
     await setLeadStatus(client, cfg, key, 'richiede attenzione', {}, db);
     await logActivity(client, key, {
       direction: 'out',

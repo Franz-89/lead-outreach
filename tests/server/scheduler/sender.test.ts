@@ -67,6 +67,9 @@ class FakeJira {
     this.comments.push({ key, body });
     this.events.push('jira:comment');
   }
+  async *listComments(key: string) {
+    for (const c of this.comments.filter((x) => x.key === key)) yield { id: '1', created: '', body: c.body };
+  }
   async *search() {
     for (const [key, fields] of this.issues) yield { key, id: key, fields: { ...fields } };
   }
@@ -517,6 +520,71 @@ describe('Restart after days with the app closed', () => {
   });
 });
 
+describe('re-entrancy', () => {
+  it('overlapping ticks do not double-send', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    const [r1, r2] = await Promise.all([h.loop.tick(T0), h.loop.tick(T0)]);
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect([r1.busy, r2.busy].filter(Boolean)).toHaveLength(1);
+    expect(r1.sent.length + r2.sent.length).toBe(1);
+  });
+
+  it('rebuild and tick exclude each other', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    const [n, r] = await Promise.all([h.loop.rebuild(T0), h.loop.tick(T0)]);
+    expect(n).toBe(1);
+    expect(r.busy).toBe(true);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('finalization after a send', () => {
+  it('retries step 8 on the next tick without a second SMTP call or a duplicate comment', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    let failing = true;
+    h.jira.failUpdate = (f) => failing && (f[fieldMap.outreachStatus] as { value?: string })?.value === 'primo contatto inviato';
+
+    const r1 = await h.loop.tick(T0);
+    expect(r1.sent).toHaveLength(1);
+    expect(h.jira.status('LO-1')).toBe('invio in corso');
+
+    // still failing: keeps retrying, still no second send
+    const r2 = await h.loop.tick(T0.plus({ minutes: 5 }));
+    expect(r2.finalized).toEqual([]);
+    failing = false;
+    const r3 = await h.loop.tick(T0.plus({ minutes: 10 }));
+
+    expect(r3.finalized).toEqual(['LO-1']);
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(h.jira.status('LO-1')).toBe('primo contatto inviato');
+    expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(planFollowUp(T0, 1, [4, 9]).toUTC().toISO());
+    expect(h.jira.comments).toHaveLength(1);
+    // finalized: no more retries
+    expect((await h.loop.tick(T0.plus({ minutes: 20 }))).finalized).toEqual([]);
+  });
+
+  it('logs the activity during finalization when the comment failed on the send tick', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    const add = h.jira.addComment.bind(h.jira);
+    let commentFails = true;
+    h.jira.addComment = async (k, b) => {
+      if (commentFails) throw new Error('boom');
+      return add(k, b);
+    };
+    h.jira.failUpdate = (f) => (f[fieldMap.outreachStatus] as { value?: string })?.value === 'primo contatto inviato' && commentFails;
+    await h.loop.tick(T0);
+    commentFails = false;
+    await h.loop.tick(T0.plus({ minutes: 5 }));
+    expect(h.jira.comments).toHaveLength(1);
+    expect(JSON.stringify(h.jira.comments[0]?.body)).toContain('Oggetto first');
+    expect(h.jira.status('LO-1')).toBe('primo contatto inviato');
+  });
+});
+
 describe('SendLoop.rebuild', () => {
   it('rebuilds the queue from the lead cache and the approved drafts', async () => {
     const h = harness();
@@ -528,6 +596,18 @@ describe('SendLoop.rebuild', () => {
 });
 
 describe('recoverClaims', () => {
+  it('finalizes instead of flagging when send_log says the claimed message was sent', async () => {
+    const h = harness();
+    h.jira.addLead('LO-1', 'a@a.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.sent@a.example>' });
+    h.db
+      .insert(sendLog)
+      .values({ mailbox: 'sales@acme.example', spaceKey: 'LO', issueKey: 'LO-1', recipient: 'a@a.example', messageId: '<lo.sent@a.example>', kind: 'first', sentAt: T0.toUTC().toISO()!, result: 'sent' })
+      .run();
+    await recoverClaims(h.jira.asClient(), h.cfgs.LO!, h.db, T0);
+    expect(h.jira.status('LO-1')).toBe('primo contatto inviato');
+    expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(planFollowUp(T0, 1, [4, 9]).toUTC().toISO());
+  });
+
   it('moves leads left in "invio in corso" to richiede attenzione', async () => {
     const h = harness();
     h.jira.addLead('LO-1', 'a@a.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.x@a.example>' });
