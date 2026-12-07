@@ -115,7 +115,7 @@ export class HealthService {
     }
     const result = mailboxStatus(checks, bounce);
     const unblock = latest.get(UNBLOCK);
-    if (result.blocked && unblock && !this.reblocked(unblock, latest)) return { ...result, blocked: false };
+    if (result.blocked && unblock && !this.reblocked(unblock, latest, latestKnown)) return { ...result, blocked: false };
     return result;
   }
 
@@ -124,9 +124,9 @@ export class HealthService {
    * rate is still at the pause level, or (b) a blocking check storing a `fail`. DNSBL rows
    * and stat-only changes (sent7d moving) never re-block.
    */
-  private reblocked(unblock: Row, latest: Map<string, Row>): boolean {
+  private reblocked(unblock: Row, latest: Map<string, Row>, latestKnown: Map<string, Row>): boolean {
     for (const name of HARD_CHECKS) {
-      const r = latest.get(name);
+      const r = latestKnown.get(name); // a later `unknown` must not hide a known fail
       if (r && r.status === 'fail' && r.id > unblock.id) return true;
     }
     const bounceRow = latest.get(BOUNCE);

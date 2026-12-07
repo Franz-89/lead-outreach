@@ -178,6 +178,14 @@ describe('HealthService', () => {
     expect(svc.mailboxBlocked(MB)).toBe(true);
   });
 
+  it('unblock then smtp fail then smtp unknown stays blocked', async () => {
+    const { db, svc } = await paused();
+    svc.unblock(MB);
+    await rerun(db, good, async () => 'fail').runDnsChecks(mailbox);
+    await rerun(db, good, async () => 'unknown').runDnsChecks(mailbox);
+    expect(svc.mailboxBlocked(MB)).toBe(true);
+  });
+
   it('uses the mailbox dkimSelectors', async () => {
     const { svc } = make({ ...good, txt: { ...good.txt, 's1-ionos._domainkey.x.it': [['v=DKIM1; p=']], 'own._domainkey.x.it': [['v=DKIM1; p=K']] } });
     const checks = await svc.runDnsChecks({ ...mailbox, dkimSelectors: ['own'] });
