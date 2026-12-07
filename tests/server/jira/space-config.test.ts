@@ -113,6 +113,15 @@ describe('writeChunked / readChunked', () => {
     expect(await readChunked(client, issue.key, 'lead-outreach.x')).toEqual([]);
   });
 
+  it('readChunked throws when a chunk named by meta is missing', async () => {
+    const issue = fake.addIssue('LO', 's', []);
+    await writeChunked(client, issue.key, 'lead-outreach.x', items(45));
+    issue.properties.delete('lead-outreach.x.1');
+    await expect(readChunked(client, issue.key, 'lead-outreach.x')).rejects.toThrow(
+      'chunk missing: lead-outreach.x.1',
+    );
+  });
+
   it('readChunked without meta returns []', async () => {
     const issue = fake.addIssue('LO', 's', []);
     expect(await readChunked(client, issue.key, 'lead-outreach.none')).toEqual([]);
@@ -120,7 +129,14 @@ describe('writeChunked / readChunked', () => {
 });
 
 describe('space config', () => {
-  it('readSpaceConfig returns null when no property exists', async () => {
+  it('reads on an empty project create no issue', async () => {
+    expect(await readSpaceConfig(client, 'LO')).toBeNull();
+    expect(await readExclusions(client, 'LO')).toEqual([]);
+    expect(fake.issues).toHaveLength(0);
+  });
+
+  it('readSpaceConfig returns null when the issue has no property', async () => {
+    await findOrCreateConfigIssue(client, 'LO');
     expect(await readSpaceConfig(client, 'LO')).toBeNull();
   });
 
@@ -149,6 +165,16 @@ describe('space config', () => {
     expect(await readSpaceConfig(client, 'LO')).toEqual(cfg);
   });
 
+  it('rejects inverted delay and windows', () => {
+    const base = sampleConfig();
+    expect(() => spaceConfigSchema.parse({ ...base, limits: { delaySec: [500, 90] } })).toThrow();
+    expect(() => spaceConfigSchema.parse({ ...base, limits: { windows: [['12:00', '09:00']] } })).toThrow();
+  });
+
+  it('rejects an invalid space key before searching', async () => {
+    await expect(findOrCreateConfigIssue(client, 'LO" OR 1=1')).rejects.toThrow('invalid space key');
+  });
+
   it('rejects an invalid config on write', async () => {
     const bad = { ...sampleConfig(), mailbox: 'not-an-address' };
     await expect(writeSpaceConfig(client, 'LO', bad)).rejects.toThrow();
@@ -163,6 +189,18 @@ describe('exclusions', () => {
     expect(issue.properties.get('lead-outreach.exclusions.meta')).toEqual({ chunks: 1 });
     expect(await readExclusions(client, 'LO')).toEqual([
       { address: 'a@x.example', reason: 'bounce', at: '2026-12-01T10:00:00Z' },
+    ]);
+  });
+
+  it('keeps both entries when two adds run concurrently', async () => {
+    await findOrCreateConfigIssue(client, 'LO');
+    await Promise.all([
+      addExclusion(client, 'LO', { address: 'a@x.example', reason: 'bounce', at: '2026-12-01T10:00:00Z' }),
+      addExclusion(client, 'LO', { address: 'b@x.example', reason: 'manual', at: '2026-12-01T10:00:01Z' }),
+    ]);
+    expect((await readExclusions(client, 'LO')).map((e) => e.address).sort()).toEqual([
+      'a@x.example',
+      'b@x.example',
     ]);
   });
 

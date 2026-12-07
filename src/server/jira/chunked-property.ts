@@ -1,4 +1,5 @@
-import type { JiraClient } from './client.js';
+import { JiraError, type JiraClient } from './client.js';
+import { withKeyedLock } from '../util/keyed-mutex.js';
 
 interface ChunkMeta {
   chunks: number;
@@ -18,7 +19,8 @@ export async function readChunked<T>(
   const items: T[] = [];
   for (let i = 0; i < meta.chunks; i++) {
     const chunk = await client.getProperty<T[]>(issueKey, chunkKey(baseKey, i));
-    if (chunk) items.push(...chunk);
+    if (!chunk) throw new JiraError(`chunk missing: ${chunkKey(baseKey, i)}`);
+    items.push(...chunk);
   }
   return items;
 }
@@ -33,6 +35,18 @@ export async function writeChunked<T>(
   baseKey: string,
   items: T[],
   perChunk = 20,
+): Promise<void> {
+  return withKeyedLock(`chunked:${issueKey}:${baseKey}`, () =>
+    writeChunkedUnlocked(client, issueKey, baseKey, items, perChunk),
+  );
+}
+
+async function writeChunkedUnlocked<T>(
+  client: JiraClient,
+  issueKey: string,
+  baseKey: string,
+  items: T[],
+  perChunk: number,
 ): Promise<void> {
   const previous = await client.getProperty<ChunkMeta>(issueKey, metaKey(baseKey));
   const chunks = Math.ceil(items.length / perChunk);
