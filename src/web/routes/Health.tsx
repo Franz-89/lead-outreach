@@ -43,6 +43,20 @@ function MailboxCard({ mailbox: m, ofSpace, onChanged }: { mailbox: MailboxHealt
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
+  async function togglePause() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (m.paused) await api.resumeMailbox(m.address);
+      else await api.pauseMailbox(m.address);
+      onChanged();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function unblock() {
     setBusy(true);
     setError(null);
@@ -70,6 +84,7 @@ function MailboxCard({ mailbox: m, ofSpace, onChanged }: { mailbox: MailboxHealt
         </div>
         <div className="row">
           <Chip tone={m.light === 'green' ? 'ok' : m.light === 'yellow' ? 'warn' : 'bad'}>{lightLabel(m.light)}</Chip>
+          {m.paused && <Chip tone="warn">Casella in pausa</Chip>}
           {m.blocked && <Chip tone="bad">Invii fermi</Chip>}
           {m.manuallyUnblocked && <Chip tone="warn">Sbloccata manualmente</Chip>}
         </div>
@@ -78,6 +93,11 @@ function MailboxCard({ mailbox: m, ofSpace, onChanged }: { mailbox: MailboxHealt
         {m.manuallyUnblocked && (
           <Notice tone="warn" title="Sbloccata manualmente">
             Il semaforo è rosso, ma la casella invia perché qualcuno l’ha riattivata a mano. Si ferma di nuovo se un nuovo controllo fallisce o arriva un nuovo rimbalzo.
+          </Notice>
+        )}
+        {m.paused && (
+          <Notice tone="warn" title="Casella in pausa">
+            Nessuna email parte da questa casella, per nessuno spazio, finché non riprendi gli invii. Le risposte continuano a essere lette.
           </Notice>
         )}
         {m.blocked && (
@@ -110,7 +130,12 @@ function MailboxCard({ mailbox: m, ofSpace, onChanged }: { mailbox: MailboxHealt
           </div>
         )}
         {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
-        {m.blocked && <div><button className="btn" disabled={busy} onClick={() => setAsking(true)}>Riattiva a mano</button></div>}
+        <div className="row">
+          <button className={`btn ${m.paused ? 'btn-primary' : ''}`} disabled={busy} onClick={() => void togglePause()}>
+            {m.paused ? 'Riprendi gli invii della casella' : 'Metti in pausa la casella'}
+          </button>
+          {m.blocked && <button className="btn" disabled={busy} onClick={() => setAsking(true)}>Riattiva a mano</button>}
+        </div>
       </div>
       <Dialog
         title="Riattivare gli invii della casella?"

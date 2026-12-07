@@ -99,7 +99,10 @@ interface Lead {
 interface SpaceSpec {
   key: string;
   name: string;
-  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval'> & { limits?: Record<string, unknown> };
+  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql'> & {
+    limits?: Record<string, unknown>;
+    paused?: boolean;
+  };
   domain: string;
   leads: Lead[];
 }
@@ -212,7 +215,7 @@ const SPACES: SpaceSpec[] = [
   },
   {
     key: 'STILO', name: 'Stilonit', domain: 'stilonit.example', leads: STILO_LEADS,
-    config: { spaceKey: 'STILO', company: 'Stilonit', mailbox: 'vendite@stilonit.example', defaultLanguage: 'it', autoMode: false, skipRoleAddresses: false, offer: 'Maglieria e filati per produttori di abbigliamento. Tono tecnico e sobrio.', limits: { dailyCap: 8 } },
+    config: { spaceKey: 'STILO', company: 'Stilonit', mailbox: 'vendite@stilonit.example', defaultLanguage: 'it', autoMode: false, skipRoleAddresses: false, offer: 'Maglieria e filati per produttori di abbigliamento. Tono tecnico e sobrio.', limits: { dailyCap: 8 }, paused: true },
   },
 ];
 
@@ -288,7 +291,6 @@ export async function seedMock(w: MockWorld): Promise<void> {
     jira: { baseUrl: 'https://mock.atlassian.example', email: 'utente@prova.example' },
     ai: { provider: 'claude' },
     mailboxes,
-    pausedSpaces: ['STILO'],
     handedOverSpaces: ['STILO'],
   });
   await secrets.set('jira-token', 'mock-token');

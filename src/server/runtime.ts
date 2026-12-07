@@ -19,7 +19,7 @@ import { HealthService } from './health/service.js';
 import { createSmtpVerifier } from './health/smtp-verify.js';
 import { JiraClient } from './jira/client.js';
 import { syncLeads } from './jira/leads.js';
-import { readSpaceConfig } from './jira/space-config.js';
+import { readSpaceConfig, writeSpaceConfig } from './jira/space-config.js';
 import { type SpaceConfig } from '../shared/schemas.js';
 import { ImapMailbox } from './mail/imap.js';
 import { SmtpSender } from './mail/smtp.js';
@@ -461,6 +461,7 @@ ${token}` : '';
       optOutLine: (spaceKey, lang) => readOptOut(client, spaceKey, lang),
       events: this.events,
       sendLock: (fn) => this.sendSerial(fn),
+      mailboxPaused: (address) => this.isMailboxPaused(address),
     });
     return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined };
   }
@@ -517,7 +518,21 @@ ${token}` : '';
 
   private async refreshConfig(entry: SpaceEntry): Promise<void> {
     const cfg = await readSpaceConfig(this.requireServices().client, entry.space.cfg.spaceKey);
-    if (cfg) entry.space.cfg = cfg;
+    if (!cfg) return;
+    entry.space.cfg = cfg;
+    this.applyPause(entry);
+  }
+
+  /** The pause lives in the shared configuration: whoever wrote it, the send ticks follow it. */
+  private applyPause(entry: SpaceEntry): void {
+    if (entry.space.cfg.paused) this.stopSending(entry);
+    else this.startSending(entry);
+  }
+
+  /** A mailbox is paused when the shared configuration of any space using it says so. */
+  private isMailboxPaused(address: string): boolean {
+    const a = address.toLowerCase();
+    return [...this.entries.values()].some((e) => e.space.cfg.mailboxPaused && e.space.cfg.mailbox.toLowerCase() === a);
   }
 
   private async syncOne(entry: SpaceEntry): Promise<void> {
@@ -624,13 +639,9 @@ ${token}` : '';
     this.startSending(entry);
   }
 
-  private isPaused(spaceKey: string): boolean {
-    return (this.opts.settings.load().pausedSpaces ?? []).includes(spaceKey);
-  }
-
   private startSending(entry: SpaceEntry): void {
     if (entry.sendTimer !== undefined || this.stopped || !entry.held || !entry.ready) return;
-    if (this.isPaused(entry.space.cfg.spaceKey)) return;
+    if (entry.space.cfg.paused) return;
     entry.sendTimer = this.scheduler.setInterval(
       this.tickOf(`send:${entry.space.cfg.spaceKey}`, () => this.sendTick(entry)),
       SEND_INTERVAL_MS,
@@ -693,7 +704,8 @@ ${token}` : '';
     const lease = await (entry?.lease ?? new LeaseManager(this.requireServices().client, spaceKey, this.opts.machine, this.opts.leaseOptions)).holder();
     const heldByThisPc =
       lease !== null && lease.machineId === this.opts.machine.id && DateTime.fromISO(lease.expiresAt) > this.now();
-    return { lease, heldByThisPc, paused: this.isPaused(spaceKey), handedOver: this.isHandedOver(spaceKey) };
+    const paused = entry ? entry.space.cfg.paused : ((await readSpaceConfig(this.requireServices().client, spaceKey))?.paused ?? false);
+    return { lease, heldByThisPc, paused, handedOver: this.isHandedOver(spaceKey) };
   }
 
   takeLease(spaceKey: string): Promise<{ ok: boolean; state: SpaceState }> {
@@ -741,22 +753,30 @@ ${token}` : '';
     this.opts.settings.save({ ...settings, handedOverSpaces: handedOver ? [...rest, spaceKey] : rest });
   }
 
-  private setPaused(spaceKey: string, paused: boolean): void {
-    const settings = this.opts.settings.load();
-    const rest = (settings.pausedSpaces ?? []).filter((k) => k !== spaceKey);
-    this.opts.settings.save({ ...settings, pausedSpaces: paused ? [...rest, spaceKey] : rest });
+  /**
+   * Writes the pause to the shared configuration in Jira, so it holds on every PC and across a hand-over. This PC
+   * applies it at once; the PC holding the lease applies it at its next configuration refresh. The inbox keeps
+   * reading: replies must not be lost while paused.
+   */
+  private async setPaused(spaceKey: string, paused: boolean): Promise<void> {
+    const { client } = this.requireServices();
+    const cfg = await readSpaceConfig(client, spaceKey);
+    if (!cfg) throw new HttpError(404, 'space-not-configured', `Lo spazio ${spaceKey} non è ancora configurato`);
+    const next = { ...cfg, paused };
+    await writeSpaceConfig(client, spaceKey, next);
+    const entry = this.entries.get(spaceKey);
+    if (entry) {
+      entry.space.cfg = next;
+      this.applyPause(entry);
+    }
   }
 
   async pause(spaceKey: string): Promise<void> {
-    this.setPaused(spaceKey, true);
-    const entry = this.entries.get(spaceKey);
-    if (entry) this.stopSending(entry); // the inbox keeps reading: replies must not be lost while paused
+    await this.setPaused(spaceKey, true);
   }
 
   async resume(spaceKey: string): Promise<void> {
-    this.setPaused(spaceKey, false);
-    const entry = this.entries.get(spaceKey);
-    if (entry) this.startSending(entry);
+    await this.setPaused(spaceKey, false);
   }
 
   async refreshSpace(spaceKey: string): Promise<void> {

@@ -5,12 +5,14 @@ import { readDraft } from '../conversations/drafts.js';
 import type { Db } from '../db/index.js';
 import { leadsCache, queue } from '../db/schema.js';
 import type { JiraClient } from '../jira/client.js';
+import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
 import { LeaseManager } from '../scheduler/lease.js';
 
 
 /**
  * `SpaceControl` for mock mode: the same lease rules as the real runtime (it uses the real `LeaseManager`
- * against the fake Jira), a pause and hand-over flag kept in the settings, and a `requeue` that only adds
+ * against the fake Jira), the pause in the shared configuration (as the real runtime), a hand-over flag kept in the
+ * settings, and a `requeue` that only adds
  * the approved replies to the queue table. Nothing is ever sent.
  */
 export class MockControl implements SpaceControl {
@@ -31,12 +33,12 @@ export class MockControl implements SpaceControl {
     return {
       lease,
       heldByThisPc: lease !== null && lease.machineId === this.machine.id && new Date(lease.expiresAt) > new Date(),
-      paused: (s.pausedSpaces ?? []).includes(spaceKey),
+      paused: (await readSpaceConfig(this.client, spaceKey))?.paused ?? false,
       handedOver: (s.handedOverSpaces ?? []).includes(spaceKey),
     };
   }
 
-  private flag(key: 'pausedSpaces' | 'handedOverSpaces', spaceKey: string, on: boolean): void {
+  private flag(key: 'handedOverSpaces', spaceKey: string, on: boolean): void {
     const s = this.settings.load();
     const rest = (s[key] ?? []).filter((k) => k !== spaceKey);
     this.settings.save({ ...s, [key]: on ? [...rest, spaceKey] : rest });
@@ -57,11 +59,15 @@ export class MockControl implements SpaceControl {
     return { ok: true, state: await this.state(spaceKey) };
   }
 
+  private async setPaused(spaceKey: string, paused: boolean): Promise<void> {
+    const cfg = await readSpaceConfig(this.client, spaceKey);
+    if (cfg) await writeSpaceConfig(this.client, spaceKey, { ...cfg, paused });
+  }
   async pause(spaceKey: string): Promise<void> {
-    this.flag('pausedSpaces', spaceKey, true);
+    await this.setPaused(spaceKey, true);
   }
   async resume(spaceKey: string): Promise<void> {
-    this.flag('pausedSpaces', spaceKey, false);
+    await this.setPaused(spaceKey, false);
   }
   async refreshSpace(): Promise<void> {}
   async reload(): Promise<void> {}

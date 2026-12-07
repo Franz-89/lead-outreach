@@ -132,6 +132,8 @@ interface Harness {
   drafts: ApprovedDraft[];
   /** What Jira holds right now, by issue key; when absent the queued draft counts as stored and approved. */
   stored: Map<string, (ApprovedDraft & { approved: boolean }) | null>;
+  /** Mailboxes paused in the shared configuration. */
+  pausedMailboxes: Set<string>;
   markSent: ReturnType<typeof vi.fn>;
   languageReady: ReturnType<typeof vi.fn>;
   loop: SendLoop;
@@ -177,6 +179,7 @@ function harness(opts: Options = {}): Harness {
   const exclusions: Exclusion[] = [];
   const drafts: ApprovedDraft[] = [];
   const stored = new Map<string, (ApprovedDraft & { approved: boolean }) | null>();
+  const pausedMailboxes = new Set<string>();
   const markSent = vi.fn(async () => undefined);
   const languageReady = vi.fn(async () => true);
   const mx = opts.mx ?? 'ok';
@@ -215,11 +218,12 @@ function harness(opts: Options = {}): Harness {
       },
     },
     languageReady,
+    mailboxPaused: (a) => pausedMailboxes.has(a),
     rng: () => 0, // minimum gap: 90 s
     ...(opts.events ? { events: opts.events } : {}),
   };
   const loop = new SendLoop(deps);
-  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, markSent, languageReady, loop, leads: [], templates, cfgs };
+  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, stored, pausedMailboxes, markSent, languageReady, loop, leads: [], templates, cfgs };
 }
 
 /** Registers the lead in Jira + cache and queues it. */
@@ -482,6 +486,22 @@ describe('SendLoop.tick: gates', () => {
     h.leaseHolder.current = null;
     expect((await h.loop.tick(T0)).sent).toHaveLength(0);
     expect(h.smtp.send).not.toHaveBeenCalled();
+  });
+
+  it('does not send for a space paused in the shared configuration, nor from a paused mailbox', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    h.cfgs.LO!.paused = true;
+    expect((await h.loop.tick(T0)).sent).toHaveLength(0);
+    h.cfgs.LO!.paused = false;
+    h.pausedMailboxes.add('sales@acme.example');
+    const r = await h.loop.tick(T0);
+    expect(r.sent).toHaveLength(0);
+    expect(r.skipped.some((s) => s.reason === 'mailbox-paused')).toBe(true);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(pending(h, 'LO-1')?.state).toBe('pending'); // paused, not dropped
+    h.pausedMailboxes.clear();
+    expect((await h.loop.tick(T0)).sent).toHaveLength(1);
   });
 });
 

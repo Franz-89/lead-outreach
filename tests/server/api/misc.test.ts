@@ -108,6 +108,34 @@ describe('health routes', () => {
     expect((await h.inject('POST', '/api/health/mailboxes/sender@example.com/unblock')).status).toBe(409);
     expect((await h.inject('POST', '/api/health/mailboxes/nobody@example.com/unblock')).status).toBe(404);
   });
+
+  it('pause and resume of a mailbox are written to the shared configuration of every space that uses it', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const other = h.fake.addIssue('XX', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
+    other.properties.set('lead-outreach.config', testConfig({ spaceKey: 'XX' }));
+    const configOf = (project: string) =>
+      h.fake.issues.find((i) => i.project === project && i.labels.includes('lead-outreach-config'))!.properties.get('lead-outreach.config') as { mailboxPaused: boolean };
+
+    const res = await h.inject('POST', '/api/health/mailboxes/sender@example.com/pause');
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ paused: true, spaces: ['LO', 'XX'] });
+    expect([configOf('LO').mailboxPaused, configOf('XX').mailboxPaused]).toEqual([true, true]);
+    expect(h.runtime.calls).toEqual(expect.arrayContaining(['refresh LO', 'refresh XX']));
+    expect((await h.inject('GET', '/api/health/mailboxes')).json.mailboxes[0]).toMatchObject({ address: 'sender@example.com', paused: true });
+
+    expect((await h.inject('POST', '/api/health/mailboxes/sender@example.com/resume')).json).toMatchObject({ paused: false });
+    expect([configOf('LO').mailboxPaused, configOf('XX').mailboxPaused]).toEqual([false, false]);
+    expect((await h.inject('GET', '/api/health/mailboxes')).json.mailboxes[0].paused).toBe(false);
+  });
+
+  it('a mailbox that is not configured is 404, and one no space uses is 409', async () => {
+    const h = await makeHarness();
+    expect((await h.inject('POST', '/api/health/mailboxes/nobody@example.com/pause')).status).toBe(404);
+    const res = await h.inject('POST', '/api/health/mailboxes/sender@example.com/pause');
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe('mailbox-not-used');
+  });
 });
 
 describe('settings routes', () => {

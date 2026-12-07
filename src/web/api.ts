@@ -161,6 +161,8 @@ export interface MailboxHealth {
   light: 'green' | 'yellow' | 'red';
   blocked: boolean;
   manuallyUnblocked: boolean;
+  /** Paused by a person in the shared configuration: no email leaves it, for any space. */
+  paused?: boolean;
   problems: string[];
   checks: HealthCheck[];
 }
@@ -235,6 +237,8 @@ export const api = {
 
   mailboxes: () => call<{ mailboxes: MailboxHealth[] }>('GET', '/api/health/mailboxes').then((r) => r.mailboxes),
   unblock: (address: string) => call<MailboxHealth>('POST', `/api/health/mailboxes/${enc(address)}/unblock`),
+  pauseMailbox: (address: string) => call<{ paused: true; spaces: string[] }>('POST', `/api/health/mailboxes/${enc(address)}/pause`),
+  resumeMailbox: (address: string) => call<{ paused: false; spaces: string[] }>('POST', `/api/health/mailboxes/${enc(address)}/resume`),
 
   settings: () => call<LocalSettingsView>('GET', '/api/settings'),
   setAi: (provider: 'claude' | 'codex') => call<{ ai: { provider: string } }>('PUT', '/api/settings/ai', { provider }),

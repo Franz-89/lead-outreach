@@ -51,8 +51,6 @@ export const LocalSettingsSchema = z
     mailboxes: z.array(MailboxLocalSchema).default([]),
     /** Outgoing webhooks (spec 13-bis); all disabled until switched on. */
     webhooks: z.array(WebhookLocalSchema).optional(),
-    /** Spaces whose sending this PC paused by hand; the pause survives a restart. */
-    pausedSpaces: z.array(z.string()).optional(),
     /** Spaces whose sending lease was handed over from the UI: never taken back without an explicit take. */
     handedOverSpaces: z.array(z.string()).optional(),
   })
@@ -67,6 +65,8 @@ const settingsPath = (dir: string): string => join(dir, 'settings.json');
 export function loadSettings(dir: string = dataDir()): LocalSettings {
   const file = settingsPath(dir);
   const raw: unknown = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  // Older versions kept the pause here; it now lives in the shared configuration of the space (Jira).
+  if (raw !== null && typeof raw === 'object' && 'pausedSpaces' in raw) delete (raw as Record<string, unknown>).pausedSpaces;
   return LocalSettingsSchema.parse(raw);
 }
 

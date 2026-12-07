@@ -36,6 +36,13 @@ describe('local settings', () => {
     });
     expect(loadSettings(dir)).toEqual(saved);
   });
+  it('ignores the pausedSpaces key of older versions: the pause now lives in the shared configuration', () => {
+    const dir = temp();
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ mailboxes: [mailbox], pausedSpaces: ['LO'] }));
+    const loaded = loadSettings(dir);
+    expect(loaded).not.toHaveProperty('pausedSpaces');
+    expect(loaded.mailboxes).toHaveLength(1);
+  });
   it('rejects unknown keys such as a password on load', () => {
     const dir = temp();
     mkdirSync(dir, { recursive: true });

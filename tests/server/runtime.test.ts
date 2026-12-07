@@ -122,6 +122,10 @@ function stuckLead(fake: Fake): string {
   return issue.key;
 }
 
+/** The shared configuration of LO as stored in Jira (mutable: tests change it as another PC would). */
+const sharedConfig = (fake: Fake): Record<string, unknown> =>
+  fake.issues.find((i) => i.labels.includes('lead-outreach-config') && i.project === 'LO')!.properties.get('lead-outreach.config') as Record<string, unknown>;
+
 const statusOf = (fake: Fake, key: string): unknown => (fake.find(key)!.fields[fieldMap.outreachStatus] as { value: string }).value;
 
 describe('Runtime', () => {
@@ -194,23 +198,39 @@ describe('Runtime', () => {
     await other.runtime.stop();
   });
 
-  it('pause stops the send ticks of the space only; resume starts them again; the pause survives a restart', async () => {
+  it('pause stops the send ticks of the space only and is written to the shared configuration in Jira; resume undoes it', async () => {
     await r.runtime.start();
     await r.runtime.idle();
     expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
     await r.runtime.pause('LO');
     expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
     expect(r.scheduler.active(INBOX_INTERVAL_MS)).toHaveLength(1); // replies are still read
-    expect(r.settings.current.pausedSpaces).toEqual(['LO']);
+    expect(sharedConfig(r.fake)).toMatchObject({ paused: true });
+    expect(r.settings.current).not.toHaveProperty('pausedSpaces');
     expect((await r.runtime.state('LO')).paused).toBe(true);
     await r.runtime.resume('LO');
     expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
-    expect(r.settings.current.pausedSpaces).toEqual([]);
+    expect(sharedConfig(r.fake)).toMatchObject({ paused: false });
     await r.runtime.stop();
   });
 
-  it('a space paused before the start never starts its send ticks', async () => {
-    r.settings.current = { ...r.settings.current, pausedSpaces: ['LO'] };
+  it('a pause written by another PC stops the send ticks at the next configuration refresh, and its removal restarts them', async () => {
+    await r.runtime.start();
+    await r.runtime.idle();
+    sharedConfig(r.fake).paused = true;
+    r.scheduler.active(INBOX_INTERVAL_MS)[0]!.fn(); // the configuration is read again before every inbox pass
+    await r.runtime.idle();
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    expect((await r.runtime.state('LO')).paused).toBe(true);
+    sharedConfig(r.fake).paused = false;
+    r.scheduler.active(INBOX_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
+    await r.runtime.stop();
+  });
+
+  it('a space paused in Jira before the start never starts its send ticks', async () => {
+    sharedConfig(r.fake).paused = true;
     stuckLead(r.fake);
     await r.runtime.start();
     await r.runtime.idle();
@@ -584,6 +604,35 @@ describe('Runtime: two spaces sharing one mailbox', () => {
     for (const h of r.scheduler.active(SEND_INTERVAL_MS)) h.fn();
     await r.runtime.idle();
     expect(sends).toHaveLength(1);
+    await r.runtime.stop();
+  });
+});
+
+describe('Runtime: mailbox pause', () => {
+  it('a mailbox paused in the shared configuration sends nothing, for any space; the resume lets the reply go', async () => {
+    const sends: string[] = [];
+    const r = rig({
+      extra: {
+        now: () => IN_WINDOW,
+        resolver: fakeResolver(SENDING_ZONE),
+        smtp: { verify: async () => 'ok', send: async (_m: unknown, _p: string, _raw: Buffer, env: { to: string }) => void sends.push(env.to) } as never,
+      },
+    });
+    sharedConfig(r.fake).mailboxPaused = true;
+    const lead = r.fake.addIssue('LO', 'lead', []);
+    lead.fields = { [fieldMap.email]: 'anna@uno.example', [fieldMap.outreachStatus]: { value: 'da approvare' } };
+    lead.properties.set('lead-outreach.draft', draftOf({ approved: true }));
+    await r.runtime.start();
+    await r.runtime.idle();
+    r.scheduler.active(SEND_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(sends).toEqual([]);
+
+    sharedConfig(r.fake).mailboxPaused = false;
+    await r.runtime.refreshSpace('LO');
+    r.scheduler.active(SEND_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(sends).toEqual(['anna@uno.example']);
     await r.runtime.stop();
   });
 });

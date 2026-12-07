@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Health } from '../../src/web/routes/Health';
 import { Templates } from '../../src/web/routes/Templates';
@@ -30,6 +30,34 @@ describe('health', () => {
     expect(blocked.textContent).toMatch(/Invii fermi/);
     expect(blocked.textContent).not.toMatch(/sbloccata manualmente/i);
     expect(screen.getByRole('article', { name: /tommaso@hermescasa.example/ }).textContent).toMatch(/Verde/);
+  });
+});
+
+describe('mailbox pause', () => {
+  it('shows a paused mailbox and lets a person pause and resume it', async () => {
+    const { calls } = mockFetch({
+      'GET /api/health/mailboxes': {
+        mailboxes: [
+          { address: 'tommaso@hermescasa.example', displayName: 'Tommaso', light: 'green', blocked: false, manuallyUnblocked: false, paused: true, problems: [], checks: [] },
+          { address: 'ordini@hermescasa.example', displayName: 'Ordini', light: 'green', blocked: false, manuallyUnblocked: false, paused: false, problems: [], checks: [] },
+        ],
+      },
+      'GET /api/spaces': { spaces: [] },
+      'POST /api/health/mailboxes/tommaso%40hermescasa.example/resume': { paused: false, spaces: ['HCASA'] },
+      'POST /api/health/mailboxes/ordini%40hermescasa.example/pause': { paused: true, spaces: ['HCASA'] },
+    });
+    render(<Health spaceKey="HCASA" />);
+    const paused = await screen.findByRole('article', { name: /tommaso@hermescasa.example/ });
+    expect(paused.textContent).toMatch(/Casella in pausa/);
+    fireEvent.click(within(paused).getByRole('button', { name: 'Riprendi gli invii della casella' }));
+    const active = screen.getByRole('article', { name: /ordini@hermescasa.example/ });
+    expect(active.textContent).not.toMatch(/Casella in pausa/);
+    fireEvent.click(within(active).getByRole('button', { name: 'Metti in pausa la casella' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.path).sort()).toEqual([
+      '/api/health/mailboxes/ordini%40hermescasa.example/pause',
+      '/api/health/mailboxes/tommaso%40hermescasa.example/resume',
+    ]);
   });
 });
 

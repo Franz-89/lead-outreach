@@ -75,6 +75,13 @@ export const spaceConfigSchema = z.object({
    * removes the human approval. Never settable through MCP; only from the settings page.
    */
   allowExternalApproval: z.boolean().default(false),
+  /**
+   * Sending of the space is paused (spec 13). Shared by every PC through Jira: the PC holding the lease honours it at
+   * its next configuration refresh; replies are still read.
+   */
+  paused: z.boolean().default(false),
+  /** The mailbox of the space is paused (spec 13): nothing leaves it, for any space. Written to every space using it. */
+  mailboxPaused: z.boolean().default(false),
   limits: limitsSchema.default(() => limitsSchema.parse({})),
   fieldMap: fieldMapSchema,
   skipRoleAddresses: z.boolean().default(true),

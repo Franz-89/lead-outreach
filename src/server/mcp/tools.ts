@@ -166,7 +166,7 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
     }),
     def({
       name: 'pause_space',
-      description: 'Mette in pausa gli invii di uno spazio.',
+      description: 'Mette in pausa gli invii di uno spazio, su tutti i PC (la pausa è salvata nella configurazione condivisa in Jira).',
       input: z.strictObject({ spaceKey }),
       readOnly: false,
       async run({ spaceKey: key }) {

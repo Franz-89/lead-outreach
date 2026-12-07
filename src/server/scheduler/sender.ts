@@ -86,6 +86,8 @@ export interface SendLoopDeps {
    * could both pass the checks before either claimed. Absent = this loop only (tests of a single loop).
    */
   sendLock?: <T>(fn: () => Promise<T>) => Promise<T>;
+  /** True when the mailbox is paused in the shared configuration of any space that uses it. */
+  mailboxPaused?: (address: string) => boolean;
 }
 
 /** Everything needed to finish a send whose claim row is already in send_log. */
@@ -280,13 +282,17 @@ export class SendLoop {
         for (const item of list) result.skipped.push({ spaceKey: item.spaceKey, issueKey: item.issueKey, reason: 'mailbox-blocked' });
         continue;
       }
+      if (this.deps.mailboxPaused?.(mb.settings.address)) {
+        for (const item of list) result.skipped.push({ spaceKey: item.spaceKey, issueKey: item.issueKey, reason: 'mailbox-paused' });
+        continue;
+      }
       const lock = this.deps.sendLock ?? (<T>(fn: () => Promise<T>) => fn());
       let attempts = 0;
       // A closed gate stays closed for the rest of the tick (other sends can only close it further).
       const closed = new Set<string>();
       for (const item of list) {
         const space = this.spaces.get(item.spaceKey)!;
-        if (closed.has(item.spaceKey) || !(await hasLease(item.spaceKey))) continue;
+        if (closed.has(item.spaceKey) || space.cfg.paused || !(await hasLease(item.spaceKey))) continue;
         if (attempts >= MAX_CANDIDATES_PER_MAILBOX) break;
         // The gate is read again under the lock for every candidate: another loop may have sent meanwhile.
         const step = await lock(async () => {
