@@ -75,11 +75,18 @@ export async function addExclusion(
 ): Promise<void> {
   const issueKey = await findOrCreateConfigIssue(client, spaceKey);
   const entry = exclusionSchema.parse({ ...exclusion, address: exclusion.address.trim().toLowerCase() });
+  const has = (list: Exclusion[]) => list.some((e) => e.address.toLowerCase() === entry.address);
   await withKeyedLock(`exclusions:${issueKey}`, async () => {
-    const list = await readChunked<Exclusion>(client, issueKey, EXCLUSIONS_PROPERTY);
-    const index = list.findIndex((e) => e.address.toLowerCase() === entry.address);
-    if (index >= 0) list[index] = entry;
-    else list.push(entry);
-    await writeChunked(client, issueKey, EXCLUSIONS_PROPERTY, list);
+    // The lock is per process: another PC may write the list at the same time and drop our entry. The list is
+    // read again after the write, and the entry added once more if it is missing.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const list = await readChunked<Exclusion>(client, issueKey, EXCLUSIONS_PROPERTY);
+      const index = list.findIndex((e) => e.address.toLowerCase() === entry.address);
+      if (index >= 0) list[index] = entry;
+      else list.push(entry);
+      await writeChunked(client, issueKey, EXCLUSIONS_PROPERTY, list);
+      if (has(await readChunked<Exclusion>(client, issueKey, EXCLUSIONS_PROPERTY))) return;
+    }
+    throw new Error(`exclusion of ${entry.address} not found in Jira after writing it twice`);
   });
 }

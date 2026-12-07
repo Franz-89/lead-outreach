@@ -197,6 +197,30 @@ describe('exclusions', () => {
     ]);
   });
 
+  it('reads the list again after writing and adds the entry once more when another PC overwrote it', async () => {
+    const configKey = await findOrCreateConfigIssue(client, 'LO');
+    const issue = fake.find(configKey)!;
+    let overwritten = false;
+    const racing = new Proxy(client, {
+      get(target, prop, receiver) {
+        if (prop === 'setProperty') {
+          return async (key: string, name: string, value: unknown) => {
+            await target.setProperty(key, name, value);
+            // Another PC finishes its own read-modify-write right after ours, without our entry.
+            if (name === 'lead-outreach.exclusions.meta' && !overwritten) {
+              overwritten = true;
+              issue.properties.set('lead-outreach.exclusions.0', [{ address: 'other@x.example', reason: 'manual', at: '2026-12-01T09:00:00Z' }]);
+              issue.properties.set('lead-outreach.exclusions.meta', { chunks: 1 });
+            }
+          };
+        }
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    await addExclusion(racing, 'LO', { address: 'a@x.example', reason: 'unsubscribe', at: '2026-12-01T10:00:00Z' });
+    expect((await readExclusions(client, 'LO')).map((e) => e.address).sort()).toEqual(['a@x.example', 'other@x.example']);
+  });
+
   it('is idempotent per address (case-insensitive) and updates reason/at', async () => {
     await addExclusion(client, 'LO', { address: 'A@X.example', reason: 'manual', at: '2026-12-01T10:00:00Z' });
     await addExclusion(client, 'LO', { address: 'a@x.EXAMPLE', reason: 'unsubscribe', at: '2026-12-02T10:00:00Z' });
