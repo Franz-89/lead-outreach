@@ -23,7 +23,14 @@ export interface FakeField {
   name: string;
   custom: boolean;
   schema: { type: string; custom: string };
-  contexts: { id: string; name: string; isGlobalContext: boolean; options: { id: string; value: string }[] }[];
+  contexts: {
+    id: string;
+    name: string;
+    isGlobalContext: boolean;
+    /** Projects the context is limited to (empty when global). */
+    projectIds: string[];
+    options: { id: string; value: string; disabled?: boolean }[];
+  }[];
 }
 
 export interface FakeJiraOptions {
@@ -69,12 +76,18 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
       contexts: [],
     };
     if (withContext) {
-      field.contexts.push({ id: String(nextContextId++), name: `${name} context`, isGlobalContext: true, options: [] });
+      field.contexts.push({ id: String(nextContextId++), name: `${name} context`, isGlobalContext: true, projectIds: [], options: [] });
     }
     fields.push(field);
     return field;
   }
 
+  /** Project ids by key, assigned on first use. */
+  const projects = new Map<string, string>();
+  const projectId = (key: string) => {
+    if (!projects.has(key)) projects.set(key, String(10 + projects.size));
+    return projects.get(key)!;
+  };
   const findField = (id: string) => fields.find((f) => f.id === id);
   const find = (key: string) => issues.find((i) => i.key === key);
   const base = `${baseUrl}/rest/api/3`;
@@ -144,11 +157,43 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
         isLast: true,
       });
     }),
+    http.get(`${base}/project/:key`, ({ params }) =>
+      HttpResponse.json({ key: String(params.key), name: String(params.key), id: projectId(String(params.key)) }),
+    ),
+    http.get(`${base}/field/:id/context/projectmapping`, ({ params, request }) => {
+      const field = findField(String(params.id));
+      if (!field) return new HttpResponse(null, { status: 404 });
+      const wanted = new URL(request.url).searchParams.getAll('contextId');
+      const values = field.contexts
+        .filter((c) => wanted.includes(c.id))
+        .flatMap((c): { contextId: string; projectId?: string; isGlobalContext?: boolean }[] =>
+          c.isGlobalContext
+            ? [{ contextId: c.id, isGlobalContext: true }]
+            : c.projectIds.map((projectId) => ({ contextId: c.id, projectId })),
+        );
+      return HttpResponse.json({ values, isLast: true });
+    }),
+    http.put(`${base}/field/:id/context/:ctx/option`, async ({ params, request }) => {
+      const ctx = findField(String(params.id))?.contexts.find((c) => c.id === String(params.ctx));
+      if (!ctx) return new HttpResponse(null, { status: 404 });
+      const { options } = (await request.json()) as { options: { id: string; disabled?: boolean }[] };
+      for (const o of options) {
+        const target = ctx.options.find((x) => x.id === o.id);
+        if (target) target.disabled = o.disabled;
+      }
+      return HttpResponse.json({ options });
+    }),
     http.post(`${base}/field/:id/context`, async ({ params, request }) => {
       const field = findField(String(params.id));
       if (!field) return new HttpResponse(null, { status: 404 });
-      const { name } = (await request.json()) as { name: string };
-      const ctx = { id: String(nextContextId++), name, isGlobalContext: true, options: [] };
+      const { name, projectIds } = (await request.json()) as { name: string; projectIds?: string[] };
+      const ctx = {
+        id: String(nextContextId++),
+        name,
+        isGlobalContext: !projectIds?.length,
+        projectIds: projectIds ?? [],
+        options: [],
+      };
       field.contexts.push(ctx);
       return HttpResponse.json({ id: ctx.id, name: ctx.name }, { status: 201 });
     }),
@@ -167,5 +212,5 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
     }),
   ];
 
-  return { handlers, issues, addIssue, find, propertyLog, fields, addField };
+  return { handlers, issues, addIssue, find, propertyLog, fields, addField, projectId };
 }

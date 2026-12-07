@@ -233,7 +233,7 @@ export class JiraClient {
     for (;;) {
       const page = await this.json<{ values: T[]; isLast?: boolean }>(
         'GET',
-        `${path}?startAt=${startAt}&maxResults=${PAGE_SIZE}`,
+        `${path}${path.includes('?') ? '&' : '?'}startAt=${startAt}&maxResults=${PAGE_SIZE}`,
       );
       out.push(...page.values);
       if (page.isLast !== false || page.values.length === 0) return out;
@@ -245,9 +245,38 @@ export class JiraClient {
     return this.paginate(`/rest/api/3/field/${encodeURIComponent(fieldId)}/context`);
   }
 
-  /** Creates a global context (no project or issue type restriction). */
-  createFieldContext(fieldId: string, name: string): Promise<JiraFieldContext> {
-    return this.json('POST', `/rest/api/3/field/${encodeURIComponent(fieldId)}/context`, { name });
+  /** Creates a context: global when no project ids are given, otherwise scoped to those projects. */
+  createFieldContext(fieldId: string, name: string, projectIds?: string[]): Promise<JiraFieldContext> {
+    return this.json('POST', `/rest/api/3/field/${encodeURIComponent(fieldId)}/context`, {
+      name,
+      ...(projectIds ? { projectIds } : {}),
+    });
+  }
+
+  /** Project mappings of the given contexts (a global context is reported with isGlobalContext). */
+  async getContextProjectMappings(
+    fieldId: string,
+    contextIds: string[],
+  ): Promise<{ contextId: string; projectId?: string; isGlobalContext?: boolean }[]> {
+    if (contextIds.length === 0) return [];
+    const qs = contextIds.map((c) => `contextId=${encodeURIComponent(c)}`).join('&');
+    return this.paginate(`/rest/api/3/field/${encodeURIComponent(fieldId)}/context/projectmapping?${qs}`);
+  }
+
+  async getSpace(key: string): Promise<JiraSpace> {
+    const p = await this.json<{ key: string; name: string; id: string }>(
+      'GET',
+      `/rest/api/3/project/${encodeURIComponent(key)}`,
+    );
+    return { key: p.key, name: p.name, id: p.id };
+  }
+
+  async enableFieldOptions(fieldId: string, contextId: string, options: JiraFieldOption[]): Promise<void> {
+    await this.request(
+      'PUT',
+      `/rest/api/3/field/${encodeURIComponent(fieldId)}/context/${encodeURIComponent(contextId)}/option`,
+      { body: { options: options.map((o) => ({ id: o.id, value: o.value, disabled: false })) } },
+    );
   }
 
   listFieldOptions(fieldId: string, contextId: string): Promise<JiraFieldOption[]> {

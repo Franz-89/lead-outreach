@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import {
@@ -87,6 +88,66 @@ describe('space setup', () => {
     expect(values.filter((v) => v === 'conclusa')).toHaveLength(1);
     expect(values).toContain('altro');
     expect(values).toHaveLength(STATUS_OPTIONS.length + 1);
+  });
+
+  it('uses the global context even when it is not first', async () => {
+    const { fake, client } = setup();
+    const f = fake.addField('Outreach stato', `${T}:select`);
+    f.contexts.unshift({ id: '1', name: 'other', isGlobalContext: false, projectIds: ['999'], options: [] });
+    await applySpaceSetup(client, await planSpaceSetup(client, 'LO'));
+    expect(f.contexts).toHaveLength(2);
+    expect(f.contexts[0]!.options).toHaveLength(0);
+    expect(f.contexts[1]!.options).toHaveLength(STATUS_OPTIONS.length);
+  });
+
+  it('uses a context mapped to the space project', async () => {
+    const { fake, client } = setup();
+    const f = fake.addField('Outreach stato', `${T}:select`, false);
+    f.contexts.push({ id: '1', name: 'lo', isGlobalContext: false, projectIds: [fake.projectId('LO')], options: [] });
+    await applySpaceSetup(client, await planSpaceSetup(client, 'LO'));
+    expect(f.contexts).toHaveLength(1);
+    expect(f.contexts[0]!.options).toHaveLength(STATUS_OPTIONS.length);
+  });
+
+  it('creates a project-scoped context when only another project has one', async () => {
+    const { fake, client } = setup();
+    const f = fake.addField('Outreach stato', `${T}:select`, false);
+    f.contexts.push({ id: '1', name: 'other', isGlobalContext: false, projectIds: ['999'], options: [] });
+    await applySpaceSetup(client, await planSpaceSetup(client, 'LO'));
+    expect(f.contexts).toHaveLength(2);
+    expect(f.contexts[0]!.options).toHaveLength(0);
+    expect(f.contexts[1]!.projectIds).toEqual([fake.projectId('LO')]);
+    expect(f.contexts[1]!.options).toHaveLength(STATUS_OPTIONS.length);
+  });
+
+  it('prefers a type-compatible field among duplicates by name', async () => {
+    const { fake, client } = setup();
+    fake.addField('Outreach lingua', `${T}:textarea`);
+    const ok = fake.addField('Outreach lingua', `${T}:textfield`);
+    const plan = await planSpaceSetup(client, 'LO');
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.reuse.find((r) => r.key === 'language')!.id).toBe(ok.id);
+  });
+
+  it('re-enables disabled options', async () => {
+    const { fake, client } = setup();
+    const f = fake.addField('Outreach stato', `${T}:select`);
+    f.contexts[0]!.options.push({ id: '1', value: 'conclusa', disabled: true });
+    await applySpaceSetup(client, await planSpaceSetup(client, 'LO'));
+    expect(f.contexts[0]!.options.find((o) => o.value === 'conclusa')!.disabled).toBeFalsy();
+    expect(f.contexts[0]!.options).toHaveLength(STATUS_OPTIONS.length);
+  });
+
+  it('adds a manual step when re-enabling fails', async () => {
+    const { fake, client } = setup();
+    const f = fake.addField('Outreach stato', `${T}:select`);
+    f.contexts[0]!.options.push({ id: '1', value: 'conclusa', disabled: true });
+    const plan = await planSpaceSetup(client, 'LO');
+    server.use(
+      http.put(`${BASE}/rest/api/3/field/:id/context/:ctx/option`, () => new HttpResponse(null, { status: 400 })),
+    );
+    await applySpaceSetup(client, plan);
+    expect(plan.manualSteps.some((s) => s.includes('conclusa'))).toBe(true);
   });
 
   it('is idempotent on a second run', async () => {

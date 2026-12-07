@@ -341,4 +341,26 @@ describe('JiraClient', () => {
       body: { options: [{ value: 'x' }, { value: 'y' }] },
     });
   });
+
+  it('reads project mappings, gets a space and enables options', async () => {
+    const { client } = makeClient();
+    let put: unknown;
+    let url = '';
+    server.use(
+      http.get(`${BASE}/rest/api/3/field/f/context/projectmapping`, ({ request }) => {
+        url = request.url;
+        return HttpResponse.json({ values: [{ contextId: '5', projectId: '10' }], isLast: true });
+      }),
+      http.get(`${BASE}/rest/api/3/project/LO`, () => HttpResponse.json({ key: 'LO', name: 'L', id: '10', x: 1 })),
+      http.put(`${BASE}/rest/api/3/field/f/context/5/option`, async ({ request }) => {
+        put = await request.json();
+        return HttpResponse.json({});
+      }),
+    );
+    expect(await client.getContextProjectMappings('f', ['5', '6'])).toEqual([{ contextId: '5', projectId: '10' }]);
+    expect(url).toContain('contextId=5&contextId=6');
+    expect(await client.getSpace('LO')).toEqual({ key: 'LO', name: 'L', id: '10' });
+    await client.enableFieldOptions('f', '5', [{ id: '1', value: 'a', disabled: true }]);
+    expect(put).toEqual({ options: [{ id: '1', value: 'a', disabled: false }] });
+  });
 });

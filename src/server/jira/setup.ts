@@ -56,6 +56,8 @@ export interface ConflictField extends PlannedField {
 
 export interface SetupPlan {
   spaceKey: string;
+  /** Jira project id of the space, used to scope select contexts. */
+  projectId: string;
   create: PlannedField[];
   reuse: ReusedField[];
   conflicts: ConflictField[];
@@ -65,20 +67,20 @@ export interface SetupPlan {
 
 /** Read-only: compares the managed fields with the existing ones by exact name. */
 export async function planSpaceSetup(client: JiraClient, spaceKey: string): Promise<SetupPlan> {
-  const existing = await client.listFields();
+  const [existing, space] = await Promise.all([client.listFields(), client.getSpace(spaceKey)]);
   const create: PlannedField[] = [];
   const reuse: ReusedField[] = [];
   const conflicts: ConflictField[] = [];
   for (const spec of MANAGED_FIELDS) {
-    const found = existing.find((f) => f.name === spec.name);
-    if (!found) {
+    const sameName = existing.filter((f) => f.name === spec.name);
+    if (sameName.length === 0) {
       create.push(spec);
       continue;
     }
-    const schema = found.schema as { custom?: string } | undefined;
-    const existingType = schema?.custom ?? 'sconosciuto';
-    if (existingType === spec.type) reuse.push({ ...spec, id: found.id });
-    else conflicts.push({ ...spec, id: found.id, existingType });
+    const typeOf = (f: (typeof sameName)[number]) => (f.schema as { custom?: string } | undefined)?.custom;
+    const compatible = sameName.find((f) => typeOf(f) === spec.type);
+    if (compatible) reuse.push({ ...spec, id: compatible.id });
+    else conflicts.push({ ...spec, id: sameName[0]!.id, existingType: typeOf(sameName[0]!) ?? 'sconosciuto' });
   }
   const manualSteps = [
     'Servono i permessi di amministratore Jira per creare i campi personalizzati e modificare le schermate.',
@@ -87,19 +89,48 @@ export async function planSpaceSetup(client: JiraClient, spaceKey: string): Prom
         `Aggiungi il campo «${f.name}» alla schermata dello spazio ${spaceKey} in Impostazioni progetto → Schermate`,
     ),
   ];
-  return { spaceKey, create, reuse, conflicts, manualSteps };
+  return { spaceKey, projectId: space.id, create, reuse, conflicts, manualSteps };
 }
 
-async function ensureOptions(client: JiraClient, fieldId: string, options: readonly string[]): Promise<void> {
+/** Finds a context covering the project: a global one, else one mapped to it, else creates a scoped one. */
+async function contextForProject(client: JiraClient, fieldId: string, projectId: string): Promise<string> {
   const contexts = await client.getFieldContexts(fieldId);
-  const context = contexts[0] ?? (await client.createFieldContext(fieldId, 'Lead Outreach'));
-  const present = new Set((await client.listFieldOptions(fieldId, context.id)).map((o) => o.value));
-  const missing = options.filter((o) => !present.has(o));
-  if (missing.length > 0) await client.addFieldOptions(fieldId, context.id, missing);
+  const global = contexts.find((c) => c.isGlobalContext === true);
+  if (global) return global.id;
+  const mappings = await client.getContextProjectMappings(
+    fieldId,
+    contexts.map((c) => c.id),
+  );
+  const mapped = mappings.find((m) => m.isGlobalContext === true || m.projectId === projectId);
+  if (mapped) return mapped.contextId;
+  return (await client.createFieldContext(fieldId, 'Lead Outreach', [projectId])).id;
+}
+
+/** Adds missing options and re-enables disabled ones; returns names that could not be re-enabled. */
+async function ensureOptions(
+  client: JiraClient,
+  fieldId: string,
+  projectId: string,
+  options: readonly string[],
+): Promise<string[]> {
+  const contextId = await contextForProject(client, fieldId, projectId);
+  const present = await client.listFieldOptions(fieldId, contextId);
+  const byValue = new Map(present.map((o) => [o.value, o]));
+  const missing = options.filter((o) => !byValue.has(o));
+  if (missing.length > 0) await client.addFieldOptions(fieldId, contextId, missing);
+  const disabled = options.map((o) => byValue.get(o)).filter((o) => o?.disabled === true) as typeof present;
+  if (disabled.length === 0) return [];
+  try {
+    await client.enableFieldOptions(fieldId, contextId, disabled);
+    return [];
+  } catch {
+    return disabled.map((o) => o.value);
+  }
 }
 
 /** Creates missing fields and select options. Throws, before any write, if the plan has conflicts. */
 export async function applySpaceSetup(client: JiraClient, plan: SetupPlan): Promise<ManagedFieldIds> {
+  const notEnabled: string[] = [];
   if (plan.conflicts.length > 0) {
     const list = plan.conflicts.map((c) => `«${c.name}» (tipo esistente: ${c.existingType}, atteso: ${c.type})`).join('; ');
     throw new Error(`Campi esistenti con tipo incompatibile, rinominali o eliminali in Jira: ${list}`);
@@ -107,12 +138,17 @@ export async function applySpaceSetup(client: JiraClient, plan: SetupPlan): Prom
   const ids: Partial<ManagedFieldIds> = {};
   for (const f of plan.reuse) {
     ids[f.key] = f.id;
-    if (f.options) await ensureOptions(client, f.id, f.options);
+    if (f.options) notEnabled.push(...(await ensureOptions(client, f.id, plan.projectId, f.options)));
   }
   for (const f of plan.create) {
     const created = await client.createField({ name: f.name, type: f.type, searcherKey: f.searcherKey });
     ids[f.key] = created.id;
-    if (f.options) await ensureOptions(client, created.id, f.options);
+    if (f.options) notEnabled.push(...(await ensureOptions(client, created.id, plan.projectId, f.options)));
+  }
+  if (notEnabled.length > 0) {
+    plan.manualSteps.push(
+      `Riattiva manualmente in Jira le opzioni disabilitate del campo «Outreach stato»: ${notEnabled.join(', ')}`,
+    );
   }
   return ids as ManagedFieldIds;
 }
