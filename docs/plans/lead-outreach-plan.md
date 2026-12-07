@@ -648,6 +648,98 @@
 - [ ] **Passo 5:** test → PASSANO. Verifica in Chrome (`npm run dev`) con server e API finti (`MOCK=1`), controllando ogni pagina, i badge e l'approvazione in blocco
 - [ ] **Passo 6:** commit `feat: web interface`
 
+### Task 8.3: Webhook in uscita ed eventi
+
+Spec §13-bis.
+
+**File:**
+- Crea: `src/server/events/bus.ts`, `src/server/events/webhooks.ts`
+- Modifica:
+  - `SendLoop`, `InboxLoop` e `HealthLoop`, che emettono gli eventi
+  - le impostazioni globali in `LocalSettings`, che aggiungono `webhooks: { url; secretKey; events[]; enabled }[]` (il segreto sta nel portachiavi)
+  - la pagina `Settings`
+- Test: `tests/server/events/*.test.ts`
+
+**Interfacce:**
+- Produce:
+  - `EventBus.emit(e: AppEvent)`, che salva anche in SQLite nella tabella `events(id, type, spaceKey, issueKey, at, data JSON)`, usata da `get_updates`.
+  - `AppEvent.type` ∈ `draft.created`, `conversation.needs_attention`, `conversation.concluded`, `lead.unsubscribed`, `lead.bounced`, `mailbox.blocked`, `mailbox.unblocked`.
+  - `data` contiene solo identificativi, stato e `appUrl` (`http://127.0.0.1:4780/#/…`), mai il corpo delle email.
+  - `WebhookDispatcher`:
+    - invia POST JSON con l'intestazione `X-LeadOutreach-Signature: sha256={hmac(body)}`;
+    - timeout 10 s;
+    - 3 tentativi dopo 1, 10 e 60 s;
+    - dopo il terzo fallimento registra l'errore e mostra l'avviso nelle impostazioni;
+    - è disattivato di default.
+  - Gli eventi più vecchi di 30 giorni vengono cancellati.
+
+- [ ] **Passo 1:** test:
+  - `draft.created` arriva al server finto con una firma verificabile con il segreto;
+  - il corpo non contiene il testo della bozza;
+  - con il server che risponde 500 si fanno 3 tentativi, poi lo stato è `failed`;
+  - un webhook disattivato non viene chiamato;
+  - `get_updates(since)` restituisce solo gli eventi successivi
+- [ ] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 3:** implementare
+- [ ] **Passo 4:** test → PASSANO
+- [ ] **Passo 5:** commit `feat: event bus and signed outgoing webhooks`
+
+### Task 8.4: Server MCP per IA desktop
+
+Spec §13-bis.
+
+**File:**
+- Crea:
+  - `src/server/mcp/server.ts`
+  - `src/server/mcp/tools.ts`
+  - `src/server/mcp/auth.ts`
+  - `src/server/security/local-only.ts`: controllo di `Host` e `Origin`, applicato a tutta l'API
+  - `bin/lead-outreach-mcp.ts`: ponte stdio verso HTTP
+- Modifica:
+  - `src/server/app.ts`: registra `/mcp` e il controllo `local-only`
+  - `src/shared/schemas.ts`: aggiunge al `SpaceConfig` `allowExternalApproval: boolean = false`
+  - `package.json`: aggiunge la voce `bin`
+- Test: `tests/server/mcp/*.test.ts`, `tests/server/security/local-only.test.ts`
+
+**Interfacce:**
+- Consuma: i servizi già usati dalle rotte API del Task 8.1. Gli strumenti MCP richiamano gli stessi servizi e non duplicano la logica.
+- Produce: server MCP (`@modelcontextprotocol/sdk`, Streamable HTTP) su `POST/GET /mcp`, che richiede `Authorization: Bearer {token}`.
+  - Il token è nel portachiavi, chiave `mcp-token`, generato al primo avvio (32 byte casuali, base64url).
+  - Nelle impostazioni dell'interfaccia: pulsante "rigenera" e frammento di configurazione pronto da copiare per Claude Desktop, Claude Code e Codex.
+- Strumenti:
+  - Lettura:
+    - `list_spaces()` → spazi con badge
+    - `list_conversations(spaceKey, filter)`
+    - `get_thread(issueKey)` → messaggi con `untrusted: true` sul testo ricevuto
+    - `get_queue(spaceKey)`
+    - `get_mailbox_health()`
+    - `list_templates(spaceKey, language, kind)`
+    - `get_updates(since: ISO datetime)` → eventi successivi a `since`, con lo stesso formato dei webhook (Task 8.3, `events`)
+  - Azioni:
+    - `update_draft(issueKey, text)`
+    - `regenerate_draft(issueKey, hint?)`
+    - `pause_space(spaceKey)` e `resume_space(spaceKey)`
+    - `exclude_address(spaceKey, address)`
+    - `mark_concluded(issueKey)`
+    - `approve_drafts(issueKeys[])`: rifiutato se lo spazio ha `allowExternalApproval: false` oppure se un lead è in `richiede attenzione`
+- Ogni azione chiama `logActivity` con `note: 'via IA esterna (MCP)'`.
+- `local-only`: la richiesta è rifiutata con 403 se `Host` non è `127.0.0.1:{porta}` né `localhost:{porta}`, oppure se `Origin` è presente e diverso dall'origine dell'interfaccia.
+
+- [ ] **Passo 1:** test:
+  - `/mcp` senza token → 401;
+  - con token valido, `tools/list` contiene i 14 strumenti;
+  - `approve_drafts` con `allowExternalApproval: false` → errore e nessuna bozza approvata;
+  - con `true` e un lead in `richiede attenzione` → quel lead è rifiutato e gli altri sono approvati;
+  - `get_thread` marca il testo ricevuto con `untrusted: true`;
+  - nessuno strumento accetta campi `autoMode`, `limits` o `password`;
+  - `local-only`: `Origin: https://evil.example` → 403;
+  - `Host: attacker.test:4780` → 403;
+  - `Host: 127.0.0.1:4780` senza `Origin` → 200
+- [ ] **Passo 2:** test → FALLISCONO
+- [ ] **Passo 3:** implementare
+- [ ] **Passo 4:** test → PASSANO. Verifica manuale: collegare Claude Code con `claude mcp add --transport http lead-outreach http://127.0.0.1:4780/mcp --header "Authorization: Bearer …"` e chiedergli di elencare le conversazioni da approvare
+- [ ] **Passo 5:** commit `feat: local mcp server for desktop ai clients`
+
 ## Fase 9 — Collaudo e consegna
 
 ### Task 9.1: Prova completa in locale

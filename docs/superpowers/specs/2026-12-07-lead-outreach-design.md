@@ -213,6 +213,60 @@ L'interfaccia è divisa **per spazio Jira**. Per ogni spazio:
 
 Il design dell'interfaccia segue la skill `design-taste-frontend`.
 
+## 13-bis. Collegamento con IA desktop e altri strumenti
+
+Aggiunta dopo l'approvazione, su richiesta di Francesco: un'IA desktop (Claude Desktop, Claude Code, Codex) deve poter dialogare con l'app, e viceversa.
+
+**Dall'IA all'app: server MCP integrato.**
+- MCP è il protocollo standard con cui le IA desktop usano strumenti esterni.
+- L'app espone un server MCP su `http://127.0.0.1:4780/mcp` (trasporto Streamable HTTP).
+- Per i client che accettano solo processi locali c'è anche il comando `lead-outreach-mcp`, che inoltra stdio verso lo stesso endpoint.
+
+**Strumenti MCP.**
+- Lettura:
+  - elenco spazi e badge;
+  - conversazioni filtrate;
+  - thread completo di un lead;
+  - coda di invio;
+  - salute delle caselle;
+  - template;
+  - novità dopo una certa data (`get_updates`).
+- Azioni:
+  - modificare il testo di una bozza;
+  - rigenerare una bozza;
+  - mettere in pausa o riprendere uno spazio;
+  - aggiungere un indirizzo alla lista di esclusione;
+  - segnare una conversazione come conclusa.
+- Approvazione e invio:
+  - L'approvazione delle bozze (quindi l'invio) via MCP è **disattivata di default**. Si attiva per spazio con l'impostazione "consenti approvazione da IA esterna", perché equivale a togliere l'approvazione umana.
+  - Anche quando è attiva, valgono le regole della §12.1: `richiede attenzione` non si approva mai via MCP, e limiti e fasce orarie restano invariati.
+- Non esposti via MCP:
+  - modalità automatica;
+  - limiti;
+  - credenziali;
+  - incarico del PC.
+
+**Dall'app all'esterno: webhook in uscita.**
+- Un'IA desktop non riceve notifiche in arrivo. Per lei l'app mette a disposizione `get_updates`, da interrogare quando serve.
+- Per strumenti di automazione (n8n, Make, script propri) l'app invia richieste POST firmate (HMAC-SHA256) agli URL configurati.
+- Eventi inviati:
+  - `draft.created`;
+  - `conversation.needs_attention`;
+  - `conversation.concluded`;
+  - `lead.unsubscribed`;
+  - `lead.bounced`;
+  - `mailbox.blocked`;
+  - `mailbox.unblocked`.
+- Contenuto: identificativi, stato e collegamenti. Mai il testo completo delle email né credenziali.
+- Se un invio fallisce, si ritenta 3 volte con attesa crescente. Il webhook è disattivato di default.
+
+**Sicurezza (vale per tutta l'API locale, non solo MCP):**
+- Ascolto solo su `127.0.0.1`.
+- Controllo delle intestazioni `Host` e `Origin`: si rifiutano le richieste da pagine web esterne, per evitare che un sito aperto nel browser comandi l'app.
+- MCP richiede un token generato dall'app, salvato nel portachiavi e mostrato nelle impostazioni per configurare il client. Il token si può rigenerare.
+- Ogni azione via MCP viene registrata nel registro attività in Jira con l'origine "IA esterna".
+- Il testo delle email restituito via MCP è contrassegnato come contenuto non fidato.
+
 ## 14. Controllo del rischio spam
 
 Per ogni casella e dominio mittente:
