@@ -115,7 +115,7 @@ export const spaceRoutes =
       const { key } = parse(spaceKeyParams, req.params);
       const target = parse(releaseBody, req.body ?? {});
       const { ok, state } = await deps.runtime.releaseLease(key, target.toMachineId ? { machineId: target.toMachineId, machineName: target.toMachineName } : undefined);
-      if (!ok) throw new HttpError(409, 'not-lease-holder', 'Questo PC non ha l’incarico di questo spazio');
+      if (!ok) throw new HttpError(409, 'not-lease-holder', 'Questo PC non ha lâ€™incarico di questo spazio');
       return { ok: true, state };
     });
 

@@ -26,6 +26,8 @@ export const LocalSettingsSchema = z
     mailboxes: z.array(MailboxLocalSchema).default([]),
     /** Spaces whose sending this PC paused by hand; the pause survives a restart. */
     pausedSpaces: z.array(z.string()).optional(),
+    /** Spaces whose sending lease was handed over from the UI: never taken back without an explicit take. */
+    handedOverSpaces: z.array(z.string()).optional(),
   })
   .strict();
 

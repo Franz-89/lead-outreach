@@ -52,15 +52,17 @@ interface Rig {
   gate: { current: Promise<void> | undefined };
 }
 
-function rig(opts: { holder?: { machineId: string; machineName: string; expiresAt: string; acquiredAt: string } | null; extra?: Partial<RuntimeOptions> } = {}): Rig {
-  const fake = installJira();
+function rig(opts: { share?: Rig; holder?: { machineId: string; machineName: string; expiresAt: string; acquiredAt: string } | null; extra?: Partial<RuntimeOptions> } = {}): Rig {
+  const fake = opts.share?.fake ?? installJira();
   const log: string[] = [];
   const requests: string[] = [];
   server.events.on('request:start', ({ request }) => requests.push(`${request.method} ${new URL(request.url).pathname}`));
-  const config = fake.addIssue('LO', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
-  config.properties.set('lead-outreach.config', testConfig());
-  if (opts.holder) config.properties.set('lead-outreach.lease', opts.holder);
-  const settings = {
+  if (!opts.share) {
+    const config = fake.addIssue('LO', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
+    config.properties.set('lead-outreach.config', testConfig());
+    if (opts.holder) config.properties.set('lead-outreach.lease', opts.holder);
+  }
+  const settings = opts.share?.settings ?? {
     current: {
       jira: { baseUrl: BASE, email: 'me@example.com' },
       ai: { provider: 'claude' as const },
@@ -404,5 +406,50 @@ describe('Runtime lease changes', () => {
     await r.runtime.idle();
     expect(statusOf(r.fake, key)).toBe('richiede attenzione');
     await r.runtime.stop();
+  });
+
+  it('a renew tick fired while the hand-over waits for a send in flight cannot undo it', async () => {
+    const r = rig();
+    await r.runtime.start();
+    await r.runtime.idle();
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    (r.runtime as unknown as { entries: Map<string, { sending: Promise<void> | undefined }> }).entries.get('LO')!.sending = held;
+    const lease = r.fake.find('LO-1')!;
+    const done = r.runtime.releaseLease('LO');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(r.settings.current.handedOverSpaces).toEqual(['LO']);
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn(); // renewal fires during the wait
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finish();
+    expect((await done).ok).toBe(true);
+    await r.runtime.idle();
+    expect(lease.properties.has('lead-outreach.lease')).toBe(false);
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    expect(r.settings.current.handedOverSpaces).toEqual(['LO']);
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(lease.properties.has('lead-outreach.lease')).toBe(false);
+    await r.runtime.stop();
+  });
+
+  it('after a restart a handed-over space is not auto-taken; an explicit take clears the hand-over', async () => {
+    const first = rig();
+    await first.runtime.start();
+    await first.runtime.idle();
+    expect((await first.runtime.releaseLease('LO')).ok).toBe(true);
+    await first.runtime.stop();
+
+    const second = rig({ share: first });
+    await second.runtime.start();
+    await second.runtime.idle();
+    expect(second.fake.find('LO-1')!.properties.has('lead-outreach.lease')).toBe(false);
+    expect(second.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    expect(second.settings.current.handedOverSpaces).toEqual(['LO']);
+
+    expect((await second.runtime.takeLease('LO')).ok).toBe(true);
+    expect(second.settings.current.handedOverSpaces).toEqual([]);
+    expect(second.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
+    await second.runtime.stop();
   });
 });

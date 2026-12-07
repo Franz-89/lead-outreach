@@ -70,8 +70,6 @@ interface SpaceEntry {
   sendTimer: unknown;
   /** The send tick in flight, if any: recovery and hand-over wait for it. */
   sending: Promise<unknown> | undefined;
-  /** The lease was handed over from the UI: never taken back automatically, only by an explicit take. */
-  handedOver: boolean;
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -99,6 +97,8 @@ export class Runtime implements SpaceControl {
   private stopped = true;
   /** Serialises every inbox pass of every InboxLoop instance (the loop is recreated when the spaces change). */
   private inboxChain: Promise<unknown> = Promise.resolve();
+  /** Serialises lease work: renewal, activation, explicit take and hand-over never interleave. */
+  private leaseChain: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly opts: RuntimeOptions) {
     this.scheduler = opts.scheduler ?? realScheduler;
@@ -170,6 +170,23 @@ export class Runtime implements SpaceControl {
       this.busy.add(name);
       void this.track(fn).finally(() => this.busy.delete(name));
     };
+  }
+
+  private leaseSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.leaseChain.then(fn, fn);
+    this.leaseChain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** `leaseSerial` as tracked work, so `stop()` waits for it; keeps the result and the error of `fn`. */
+  private leaseTracked<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.leaseSerial(fn);
+    const done = run.then(
+      () => undefined,
+      () => undefined,
+    ).finally(() => this.inflight.delete(done));
+    this.inflight.add(done);
+    return run;
   }
 
   private inboxSerial<T>(fn: () => Promise<T>): Promise<T> {
@@ -392,7 +409,7 @@ ${token}` : '';
       languageReady: makeLanguageGate({ jobs: this.jobs, store, client, now: () => this.now().toJSDate() }),
       optOutLine: (spaceKey, lang) => readOptOut(client, spaceKey, lang),
     });
-    return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined, handedOver: false };
+    return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined };
   }
 
   private buildInbox(): InboxLoop {
@@ -468,7 +485,11 @@ ${token}` : '';
   }
 
   /** Renews or takes the lease for every space first; only then activates the newly held ones, one after the other. */
-  private async evaluateAll(): Promise<void> {
+  private evaluateAll(): Promise<void> {
+    return this.leaseSerial(() => this.evaluateAllNow());
+  }
+
+  private async evaluateAllNow(): Promise<void> {
     const toActivate: SpaceEntry[] = [];
     for (const entry of this.entries.values()) if (await this.checkLease(entry)) toActivate.push(entry);
     for (const entry of toActivate) await this.activate(entry);
@@ -477,17 +498,16 @@ ${token}` : '';
   /** True when the lease was just gained and the space needs its activation. */
   private async checkLease(entry: SpaceEntry): Promise<boolean> {
     const key = entry.space.cfg.spaceKey;
-    if (!this.localMailbox(entry.space.cfg.mailbox)) {
+    // A space handed over from the UI stays off until an explicit take, whoever holds the lease now.
+    if (!this.localMailbox(entry.space.cfg.mailbox) || this.isHandedOver(key)) {
       this.release(entry);
       return false;
     }
     try {
       const holder = await entry.lease.holder();
       let held = false;
-      if (holder?.machineId === this.opts.machine.id) {
-        entry.handedOver = false;
-        held = await entry.lease.renew(this.now());
-      } else if (holder === null && !entry.handedOver) held = await entry.lease.tryAcquire(this.now());
+      if (holder?.machineId === this.opts.machine.id) held = await entry.lease.renew(this.now());
+      else if (holder === null) held = await entry.lease.tryAcquire(this.now());
       if (!held) {
         this.release(entry);
         return false;
@@ -613,33 +633,49 @@ ${token}` : '';
     return { lease, heldByThisPc, paused: this.isPaused(spaceKey) };
   }
 
-  async takeLease(spaceKey: string): Promise<{ ok: boolean; state: SpaceState }> {
-    if (!this.entries.has(spaceKey)) await this.syncSpaces();
-    const entry = this.entries.get(spaceKey);
-    if (!entry) return { ok: false, state: await this.state(spaceKey) };
-    if (!this.localMailbox(entry.space.cfg.mailbox)) {
-      throw new HttpError(409, 'mailbox-not-local', `La casella ${entry.space.cfg.mailbox} non è configurata su questo PC`);
-    }
-    entry.handedOver = false;
-    const ok = await entry.lease.tryAcquire(this.now());
-    if (ok) await this.track(() => this.evaluateLease(entry));
-    return { ok, state: await this.state(spaceKey) };
+  takeLease(spaceKey: string): Promise<{ ok: boolean; state: SpaceState }> {
+    return this.leaseTracked(async () => {
+      if (!this.entries.has(spaceKey)) await this.syncSpaces();
+      const entry = this.entries.get(spaceKey);
+      if (!entry) return { ok: false, state: await this.state(spaceKey) };
+      if (!this.localMailbox(entry.space.cfg.mailbox)) {
+        throw new HttpError(409, 'mailbox-not-local', `La casella ${entry.space.cfg.mailbox} non è configurata su questo PC`);
+      }
+      const ok = await entry.lease.tryAcquire(this.now());
+      if (ok) {
+        this.setHandedOver(spaceKey, false); // only an explicit take undoes a hand-over
+        await this.evaluateLease(entry);
+      }
+      return { ok, state: await this.state(spaceKey) };
+    });
   }
 
   /** Hands the sending over (to `target`, or to whoever takes it next): stops sending here first. */
-  async releaseLease(
+  releaseLease(
     spaceKey: string,
     target?: { machineId: string; machineName?: string },
   ): Promise<{ ok: boolean; state: SpaceState }> {
-    const entry = this.entries.get(spaceKey);
-    const before = await this.state(spaceKey);
-    if (!entry || !before.heldByThisPc) return { ok: false, state: before };
-    entry.handedOver = true;
-    this.release(entry);
-    await entry.sending?.catch(() => undefined);
-    if (target) await entry.lease.handOver(target.machineId, target.machineName ?? '');
-    else await entry.lease.release();
-    return { ok: true, state: await this.state(spaceKey) };
+    return this.leaseTracked(async () => {
+      const entry = this.entries.get(spaceKey);
+      const before = await this.state(spaceKey);
+      if (!entry || !before.heldByThisPc) return { ok: false, state: before };
+      this.setHandedOver(spaceKey, true); // persisted: a restart must not take it back either
+      this.release(entry);
+      await entry.sending?.catch(() => undefined);
+      if (target) await entry.lease.handOver(target.machineId, target.machineName ?? '');
+      else await entry.lease.release();
+      return { ok: true, state: await this.state(spaceKey) };
+    });
+  }
+
+  private isHandedOver(spaceKey: string): boolean {
+    return (this.opts.settings.load().handedOverSpaces ?? []).includes(spaceKey);
+  }
+
+  private setHandedOver(spaceKey: string, handedOver: boolean): void {
+    const settings = this.opts.settings.load();
+    const rest = (settings.handedOverSpaces ?? []).filter((k) => k !== spaceKey);
+    this.opts.settings.save({ ...settings, handedOverSpaces: handedOver ? [...rest, spaceKey] : rest });
   }
 
   private setPaused(spaceKey: string, paused: boolean): void {
