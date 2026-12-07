@@ -2,7 +2,7 @@ import { and, desc, eq, gte, ne, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
-import { leadsCache, sendLog } from '../db/schema.js';
+import { deferStreaks, leadsCache, sendLog } from '../db/schema.js';
 import type { DnsResolver } from '../health/dns-checks.js';
 import { checkRecipient } from '../health/recipient.js';
 import type { HealthService } from '../health/service.js';
@@ -137,6 +137,9 @@ const defaultSender = (cfg: SpaceConfig, mailbox: MailboxLocal): Sender => ({
 });
 
 /** Start of the next business-day window after today (used to postpone to "tomorrow"). */
+/** Days in a row a lead's email may fail to be built before the lead goes to a person. */
+const CONTENT_DEFER_DAYS = 5;
+
 function tomorrowWindowStart(now: DateTime, windows: SpaceConfig['limits']['windows']): DateTime {
   return nextWindowStart(now.setZone(SCHEDULE_ZONE).plus({ days: 1 }).startOf('day'), windows);
 }
@@ -581,13 +584,23 @@ export class SendLoop {
       } catch (err) {
         return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), `jira-unreachable: ${message(err)}`);
       }
+      // The email cannot be built: tried again tomorrow, and after a few days in a row the lead goes to a person.
+      const contentDefer = async (reason: string): Promise<Outcome> => {
+        if (this.countContentDeferral(lead.issueKey, reason, now) < CONTENT_DEFER_DAYS) {
+          return defer(tomorrowWindowStart(now, windows), reason);
+        }
+        db.delete(deferStreaks).where(eq(deferStreaks.issueKey, lead.issueKey)).run();
+        const note = `invio rimandato per ${CONTENT_DEFER_DAYS} giorni di fila (${reason}): controllare template, testo di disiscrizione e dati del lead`;
+        await this.flagForAttention(cfg, lead, now, note, result);
+        return cancel(`gave-up: ${reason}`);
+      };
       const domain = to.slice(to.lastIndexOf('@') + 1);
       const template = pickTemplate(candidates, templateUsage(db, cfg.spaceKey, language), domain);
-      if (!template) return defer(tomorrowWindowStart(now, windows), 'no-template');
+      if (!template) return contentDefer('no-template');
       const rendered = renderTemplate(template, lead, (this.deps.sender ?? defaultSender)(cfg, mb.settings));
-      if ('error' in rendered) return defer(tomorrowWindowStart(now, windows), `render-failed: ${rendered.error}`);
+      if ('error' in rendered) return contentDefer(`render-failed: ${rendered.error}`);
       const optOut = BUILTIN_OPT_OUT[language] ?? (await this.deps.optOutLine?.(cfg.spaceKey, language)) ?? null;
-      if (!optOut) return defer(tomorrowWindowStart(now, windows), 'optout-missing');
+      if (!optOut) return contentDefer('optout-missing');
       subject = rendered.subject;
       text = appendOptOut(rendered.text, optOut);
       templateId = template.id;
@@ -662,6 +675,7 @@ export class SendLoop {
     // The email is out. Record it locally first (cannot fail because of Jira), then do the rest
     // best-effort: none of these failures may cause a second send.
     db.update(sendLog).set({ result: 'sent' }).where(eq(sendLog.id, logRow.id)).run();
+    db.delete(deferStreaks).where(eq(deferStreaks.issueKey, item.issueKey)).run();
     setItemState(db, item.id, 'done');
     result.sent.push({ spaceKey: cfg.spaceKey, issueKey: lead.issueKey, mailbox: mb.settings.address, kind, messageId });
 
@@ -689,6 +703,18 @@ export class SendLoop {
       }
     }
     return 'sent';
+  }
+
+  /** Counts a content deferral of the lead, once per calendar day; returns the days in a row so far. */
+  private countContentDeferral(issueKey: string, reason: string, now: DateTime): number {
+    const { db } = this.deps;
+    const today = now.setZone(SCHEDULE_ZONE).toISODate()!;
+    const row = db.select().from(deferStreaks).where(eq(deferStreaks.issueKey, issueKey)).get();
+    if (row?.lastDay === today) return row.days;
+    const days = (row?.days ?? 0) + 1;
+    const next = { issueKey, reason, days, lastDay: today };
+    db.insert(deferStreaks).values(next).onConflictDoUpdate({ target: deferStreaks.issueKey, set: next }).run();
+    return days;
   }
 
   /** Puts the lead in `richiede attenzione` and leaves the reason as a Jira comment. Best effort. */

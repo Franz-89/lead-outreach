@@ -103,6 +103,18 @@ export const inboundRetry = sqliteTable('inbound_retry', {
   firstFailedAt: text('first_failed_at').notNull(),
 });
 
+/**
+ * Days in a row on which a lead's email could not be built (no template, render failure, no opt-out line).
+ * After a few days the lead goes to a person; a send clears the row.
+ */
+export const deferStreaks = sqliteTable('defer_streaks', {
+  issueKey: text('issue_key').primaryKey(),
+  reason: text('reason').notNull(),
+  days: integer('days').notNull(),
+  /** Calendar day (Europe/Rome) of the latest counted deferral. */
+  lastDay: text('last_day').notNull(),
+});
+
 /** App events (spec 13-bis): feed of `get_updates` and of the outgoing webhooks. `data` is JSON text with no email content. */
 export const events = sqliteTable(
   'events',

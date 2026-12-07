@@ -7,7 +7,7 @@ import type { Lead, OutreachStatus } from '../../../src/server/jira/leads.js';
 import { type Exclusion } from '../../../src/server/jira/space-config.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
-import { leadsCache, queue, sendLog } from '../../../src/server/db/schema.js';
+import { deferStreaks, leadsCache, queue, sendLog } from '../../../src/server/db/schema.js';
 import { newTemplateId } from '../../../src/server/templates/model.js';
 import { type Template, type TemplateKind } from '../../../src/shared/schemas.js';
 import { planFollowUp } from '../../../src/server/scheduler/followups.js';
@@ -751,6 +751,51 @@ describe('re-entrancy', () => {
     expect(n).toBe(1);
     expect(r.busy).toBe(true);
     expect(h.smtp.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('content deferrals', () => {
+  /** Ticks at the time the item is due, `days` times. */
+  async function tickDue(h: Harness, key: string, days: number): Promise<DateTime> {
+    let at = T0;
+    for (let i = 0; i < days; i++) {
+      const due = pending(h, key)!;
+      if (due.state !== 'pending') break;
+      at = DateTime.fromISO(due.dueAt).setZone(ROME.zone);
+      await h.loop.tick(at);
+    }
+    return at;
+  }
+
+  it('after 5 days in a row without a usable template the lead goes to a person with a note', async () => {
+    const h = harness();
+    h.templates.pick = () => [];
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    const fourth = await tickDue(h, 'LO-1', 4);
+    expect(pending(h, 'LO-1')?.state).toBe('pending');
+    expect(h.jira.status('LO-1')).toBe('da contattare');
+    // Another deferral on the same day does not count as another day.
+    const later = fourth.plus({ hours: 1 });
+    h.db.update(queue).set({ dueAt: later.toUTC().toISO()! }).where(eq(queue.issueKey, 'LO-1')).run();
+    await h.loop.tick(later);
+    expect(h.jira.status('LO-1')).toBe('da contattare');
+    await tickDue(h, 'LO-1', 1);
+    expect(h.jira.status('LO-1')).toBe('richiede attenzione');
+    expect(pending(h, 'LO-1')?.state).toBe('cancelled');
+    expect(JSON.stringify(h.jira.comments.at(-1)?.body)).toContain('no-template');
+    expect(h.smtp.send).not.toHaveBeenCalled();
+  });
+
+  it('a send resets the count', async () => {
+    const h = harness();
+    const pick = h.templates.pick;
+    h.templates.pick = () => [];
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    await tickDue(h, 'LO-1', 4);
+    h.templates.pick = pick;
+    await tickDue(h, 'LO-1', 1);
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(h.db.select().from(deferStreaks).all()).toEqual([]);
   });
 });
 
