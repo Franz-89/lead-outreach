@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Check } from '../../../src/server/health/dns-checks.js';
-import { mailboxStatus } from '../../../src/server/health/status.js';
+import { bounceVerdict, mailboxStatus } from '../../../src/server/health/status.js';
 
 const ok = (check: Check['check']): Check => ({ check, status: 'ok', detail: '' });
 const good: Check[] = [ok('mx'), ok('spf'), ok('dkim'), ok('smtp'), ok('dmarc')];
@@ -54,6 +54,13 @@ describe('mailboxStatus', () => {
     expect(mailboxStatus(good, bounce(2, 10))).toMatchObject({ light: 'yellow', blocked: false });
     expect(mailboxStatus(good, bounce(1, 19))).toMatchObject({ light: 'yellow', blocked: false });
     expect(mailboxStatus(good, bounce(3, 20))).toMatchObject({ light: 'red', blocked: true });
+  });
+
+  it('final ruling: 3 bounces pause even below 20 sends, when the rate is at least 3%', () => {
+    expect(mailboxStatus(good, bounce(3, 10))).toMatchObject({ light: 'red', blocked: true });
+    expect(mailboxStatus(good, bounce(3, 19))).toMatchObject({ light: 'red', blocked: true });
+    expect(mailboxStatus(good, bounce(2, 19))).toMatchObject({ light: 'yellow', blocked: false });
+    expect(bounceVerdict(bounce(3, 5)).level).toBe('pause');
   });
 
   it('a blacklisting alone is yellow, but red and blocked on top of another problem', () => {

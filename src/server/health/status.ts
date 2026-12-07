@@ -11,10 +11,13 @@ export interface MailboxStatus {
 export const BOUNCE_WARN = 0.02;
 export const BOUNCE_PAUSE = 0.03;
 /**
- * Ruling: with fewer than this many sends in 7 days a bounce rate alone never
- * turns the light red (yellow at most), to avoid pausing on tiny samples.
+ * Ruling: with fewer than this many sends in 7 days a bounce rate alone does not
+ * turn the light red (yellow at most), to avoid pausing on tiny samples, unless
+ * there were at least MIN_BOUNCES_FOR_BOUNCE_PAUSE bounces.
  */
 export const MIN_SAMPLE_FOR_BOUNCE_PAUSE = 20;
+/** This many bounces in 7 days pause the mailbox even on a smaller sample (a fragile new mailbox). */
+export const MIN_BOUNCES_FOR_BOUNCE_PAUSE = 3;
 
 /** Checks that must have passed before a mailbox may send (spec section 14 preflight). */
 export const HARD_CHECKS: readonly string[] = ['mx', 'spf', 'dkim', 'smtp'];
@@ -27,7 +30,9 @@ export interface BounceVerdict {
 export function bounceVerdict(bounce: BounceStats): BounceVerdict {
   const pct = `${(bounce.rate * 100).toFixed(1)}% (${bounce.bounced7d}/${bounce.sent7d})`;
   if (bounce.rate >= BOUNCE_PAUSE) {
-    if (bounce.sent7d >= MIN_SAMPLE_FOR_BOUNCE_PAUSE) return { level: 'pause', problem: `bounce rate ${pct} over 7 days` };
+    if (bounce.sent7d >= MIN_SAMPLE_FOR_BOUNCE_PAUSE || bounce.bounced7d >= MIN_BOUNCES_FOR_BOUNCE_PAUSE) {
+      return { level: 'pause', problem: `bounce rate ${pct} over 7 days` };
+    }
     return { level: 'warn', problem: `bounce rate ${pct} over 7 days (sample too small to pause)` };
   }
   if (bounce.rate >= BOUNCE_WARN) return { level: 'warn', problem: `bounce rate ${pct} over 7 days` };
