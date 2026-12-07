@@ -49,16 +49,17 @@ function atTime(day: DateTime, hhmm: string): DateTime {
   return day.set({ hour, minute, second: 0, millisecond: 0 });
 }
 
-/** True when the time of day is inside a window (end exclusive). Does not check business days. */
+/** True when `now` is on a business day and inside a window (end exclusive). */
 export function isInWindow(now: DateTime, windows: Windows): boolean {
   const r = rome(now);
+  if (!isBusinessDay(r)) return false;
   return windows.some(([start, end]) => r >= atTime(r, start) && r < atTime(r, end));
 }
 
 /** `now` when inside a window, otherwise the start of the next window on a business day. */
 export function nextWindowStart(now: DateTime, windows: Windows): DateTime {
   const r = rome(now);
-  if (isBusinessDay(r) && isInWindow(r, windows)) return r;
+  if (isInWindow(r, windows)) return r;
   const starts = windows.map(([start]) => start).sort();
   // Windows exist on at most 366 days ahead of any business-day gap; bound the search anyway.
   for (let i = 0; i < 400; i++) {

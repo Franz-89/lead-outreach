@@ -307,7 +307,7 @@
   - `isBusinessDay(2026-12-25) === false`;
   - `nextWindowStart(lun 12:30)` = lun 14:30;
   - `nextWindowStart(ven 18:00)` = lun 09:00;
-  - `isInWindow` al cambio dell'ora legale (2027-03-29 09:00 Europe/Rome) è `true`
+  - `isInWindow` dopo il cambio dell'ora legale (mar 2027-03-30 09:00 Europe/Rome) è `true`; a Pasquetta (2027-03-29) è `false`
 - [x] **Passo 2:** test → FALLISCONO
 - [x] **Passo 3:** implementare con luxon e date-holidays
 - [x] **Passo 4:** test → PASSANO

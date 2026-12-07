@@ -45,11 +45,12 @@ describe('nextWindowStart', () => {
 });
 
 describe('isInWindow', () => {
-  it('is true at 09:00 on the DST change day', () => {
-    expect(isInWindow(rome('2027-03-29T09:00'), windows)).toBe(true);
-  });
   it('is true on the first business day after the DST change', () => {
     expect(isInWindow(rome('2027-03-30T09:00'), windows)).toBe(true);
+  });
+  it('is false on Easter Monday and on Saturday', () => {
+    expect(isInWindow(rome('2027-03-29T09:00'), windows)).toBe(false);
+    expect(isInWindow(rome('2026-12-05T10:00'), windows)).toBe(false);
   });
   it('is false outside windows and at the exclusive end', () => {
     expect(isInWindow(rome('2026-12-07T12:00'), windows)).toBe(false);
