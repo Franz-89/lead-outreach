@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser';
 
 export type InboundResult =
@@ -43,18 +44,49 @@ function extractIds(...values: (string | string[] | undefined)[]): string[] {
   return ids;
 }
 
+const BARE_ID = /lo\.[a-z2-7]{26}@[^\s<>,;"&]+/g;
+
+/**
+ * Ids from the In-Reply-To and References headers. Besides well-formed `<id>` tokens, scans the raw
+ * header text (also after decoding `&lt;`/`&gt;`) for bare tracked ids, so mangled brackets don't drop a real reply.
+ */
+function threadIds(parsed: ParsedMail): string[] {
+  const values = [parsed.inReplyTo, parsed.references]
+    .flatMap((v) => (Array.isArray(v) ? v : [v]))
+    .filter((v): v is string => typeof v === 'string');
+  const ids = extractIds(values);
+  for (const value of values) {
+    const decoded = value.replace(/&lt;/gi, '<').replace(/&gt;/gi, '>');
+    for (const m of decoded.match(BARE_ID) ?? []) {
+      const id = `<${m}>`;
+      if (!ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
+}
+
 function firstAddress(obj: AddressObject | AddressObject[] | undefined): string | undefined {
   const o = Array.isArray(obj) ? obj[0] : obj;
   return o?.value[0]?.address?.toLowerCase();
 }
 
-function isBounce(parsed: ParsedMail, sender: string | undefined): boolean {
+function isBounce(parsed: ParsedMail, sender: string | undefined, inThread: boolean): boolean {
   const ct = parsed.headers.get('content-type') as { value?: string; params?: Record<string, string> } | undefined;
   if (ct?.value?.toLowerCase() === 'multipart/report' && ct.params?.['report-type']?.toLowerCase() === 'delivery-status') {
     return true;
   }
+  // The sender alone is not enough: a person can write from postmaster@ in reply to one of our emails.
   const local = sender?.split('@')[0];
-  return local === 'mailer-daemon' || local === 'postmaster';
+  return (local === 'mailer-daemon' || local === 'postmaster') && !inThread;
+}
+
+const HEADER_BLOCK_LIMIT = 8192;
+
+/** First 8 KB of a part, cut at the first blank line (the end of its header block). */
+function headerBlock(text: string): string {
+  const head = text.slice(0, HEADER_BLOCK_LIMIT);
+  const end = /\r?\n\r?\n/.exec(head);
+  return end ? head.slice(0, end.index) : head;
 }
 
 function parseBounce(parsed: ParsedMail, knownIds: (id: string) => boolean): InboundResult {
@@ -62,19 +94,22 @@ function parseBounce(parsed: ParsedMail, knownIds: (id: string) => boolean): Inb
     ['message/rfc822', 'text/rfc822-headers', 'message/delivery-status'].includes(a.contentType.toLowerCase()),
   );
   const original = parts.find((a) => a.contentType.toLowerCase() !== 'message/delivery-status');
-  const originalText = original?.content.toString('utf8') ?? '';
-  const originalMessageId = /^message-id:\s*(<[^<>\s]+>)/im.exec(originalText)?.[1];
-  const status = parts.find((a) => a.contentType.toLowerCase() === 'message/delivery-status');
-  const recipient =
-    /^final-recipient:\s*(?:rfc822;)?\s*<?([^\s<>;]+)>?/im.exec(status?.content.toString('utf8') ?? '')?.[1] ??
-    /^to:.*?([^\s<>,;]+@[^\s<>,;]+)/im.exec(originalText)?.[1];
+  const originalHeaders = headerBlock(original?.content.toString('utf8') ?? '');
+  const originalMessageId = /^message-id:[ \t]*(<[^<>\s]+>)/im.exec(originalHeaders)?.[1];
+  // A bounce only counts when it points at one of our emails; otherwise it could hit the wrong lead.
+  if (!originalMessageId || !knownIds(originalMessageId)) return { kind: 'ignored' };
 
-  if (originalMessageId && !knownIds(originalMessageId)) return { kind: 'ignored' };
-  return {
-    kind: 'bounce',
-    ...(originalMessageId ? { originalMessageId } : {}),
-    ...(recipient ? { recipient: recipient.toLowerCase() } : {}),
-  };
+  const status = parts.find((a) => a.contentType.toLowerCase() === 'message/delivery-status');
+  const finalRecipient = /^final-recipient:[ \t]*(?:rfc822;)?[ \t]*<?([^\s<>;]+)>?/im.exec(
+    status?.content.toString('utf8', 0, HEADER_BLOCK_LIMIT) ?? '',
+  )?.[1];
+  const toLine = originalHeaders.split(/\r?\n/).find((l) => /^to:/i.test(l));
+  const toAddress = toLine
+    ?.slice(3)
+    .split(/[\s<>,;]+/)
+    .find((t) => t.includes('@'));
+  const recipient = finalRecipient ?? toAddress;
+  return { kind: 'bounce', originalMessageId, ...(recipient ? { recipient: recipient.toLowerCase() } : {}) };
 }
 
 function isAutoReply(parsed: ParsedMail): boolean {
@@ -164,10 +199,8 @@ export async function classifyInbound(
   const parsed = await simpleParser(raw);
   const sender = firstAddress(parsed.from);
 
-  if (isBounce(parsed, sender)) return parseBounce(parsed, knownIds);
-
-  const ids = extractIds(parsed.inReplyTo, parsed.references);
-  const inReplyTo = ids.find((id) => knownIds(id));
+  const inReplyTo = threadIds(parsed).find((id) => knownIds(id));
+  if (isBounce(parsed, sender, inReplyTo !== undefined)) return parseBounce(parsed, knownIds);
   if (!inReplyTo) return { kind: 'ignored' };
 
   const text = (parsed.text ?? '').replace(/\r\n?/g, '\n');
@@ -182,7 +215,7 @@ export async function classifyInbound(
   return {
     kind: 'reply',
     inReplyTo,
-    messageId: parsed.messageId ?? '',
+    messageId: parsed.messageId ?? `<sha256:${createHash('sha256').update(raw).digest('hex')}@local>`,
     from: sender ?? '',
     subject,
     text,

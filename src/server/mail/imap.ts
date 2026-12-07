@@ -13,6 +13,8 @@ export interface FetchedMessage {
   raw: Buffer;
 }
 
+const MAX_MESSAGE_BYTES = 10 * 1024 * 1024;
+
 const FALLBACKS = {
   sent: ['Inviati', 'Sent'],
   drafts: ['Bozze', 'Drafts'],
@@ -49,20 +51,31 @@ export class ImapMailbox {
     if (client?.usable) await client.logout();
   }
 
-  /** Messages in INBOX with uid greater than `uid`, in uid order. */
+  /**
+   * Messages in INBOX with uid greater than `uid`, in uid order. The INBOX lock is released before anything
+   * is yielded, so callers may append or delete while iterating. Messages over 10 MB are skipped.
+   */
   async *fetchSince(uid: number): AsyncIterable<FetchedMessage> {
     const client = this.requireClient();
+    const messages: FetchedMessage[] = [];
     const lock = await client.getMailboxLock('INBOX');
     try {
-      const found = (await client.search({ uid: `${uid + 1}:*` }, { uid: true })) || [];
-      const uids = found.filter((u) => u > uid).sort((a, b) => a - b);
-      for (const u of uids) {
-        const msg = await client.fetchOne(String(u), { source: true, uid: true }, { uid: true });
-        if (msg && msg.source) yield { uid: msg.uid, raw: msg.source };
+      // `N:*` always includes the last message even when its uid is below N, hence the filter.
+      const listed = (await client.fetchAll(`${uid + 1}:*`, { uid: true, size: true }, { uid: true }))
+        .filter((m) => m.uid > uid)
+        .sort((a, b) => a.uid - b.uid);
+      for (const m of listed) {
+        if ((m.size ?? 0) > MAX_MESSAGE_BYTES) {
+          console.warn(`IMAP: skipping uid ${m.uid}, message larger than ${MAX_MESSAGE_BYTES} bytes`);
+          continue;
+        }
+        const msg = await client.fetchOne(String(m.uid), { source: true, uid: true }, { uid: true });
+        if (msg && msg.source) messages.push({ uid: msg.uid, raw: msg.source });
       }
     } finally {
       lock.release();
     }
+    yield* messages;
   }
 
   async appendToSent(raw: Buffer): Promise<void> {

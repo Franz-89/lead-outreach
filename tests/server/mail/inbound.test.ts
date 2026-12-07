@@ -84,4 +84,45 @@ describe('classifyInbound', () => {
     expect(await date('Rientro il 5/1/2027')).toBe('2027-01-05');
     expect(await date('Sono fuori ufficio')).toBeUndefined();
   });
+
+  const OUR = '<lo.abcdefghijklmnopqrstuvwxyz@example.com>';
+  const raw = (headers: string, body = 'Ciao'): Buffer =>
+    Buffer.from(`From: a@example.it\r\nSubject: Re: x\r\nMessage-ID: <m@example.it>\r\n${headers}\r\nContent-Type: text/plain\r\n\r\n${body}`);
+
+  it('classifies a huge DSN To line quickly', async () => {
+    const dsn = fixture('bounce-ionos.eml')
+      .toString()
+      .replace('To: nobody@example.it', `To: ${'a'.repeat(200_000)}`);
+    const t = Date.now();
+    const r = await classifyInbound(Buffer.from(dsn), ours);
+    expect(Date.now() - t).toBeLessThan(100);
+    expect(r.kind).toBe('bounce');
+  });
+
+  it('ignores a bounce without an original id', async () => {
+    const dsn = fixture('bounce-ionos.eml').toString().replace(/^Message-ID: <lo\.[^\n]*\n/m, '');
+    expect(await classifyInbound(Buffer.from(dsn), ours)).toEqual({ kind: 'ignored' });
+  });
+
+  it('finds our id from References only, without brackets, or HTML-escaped', async () => {
+    for (const h of [
+      `References: <x@y.z> ${OUR}`,
+      'In-Reply-To: lo.abcdefghijklmnopqrstuvwxyz@example.com',
+      'In-Reply-To: &lt;lo.abcdefghijklmnopqrstuvwxyz@example.com&gt;',
+      'In-Reply-To: < lo.abcdefghijklmnopqrstuvwxyz@example.com >',
+    ]) {
+      expect(await classifyInbound(raw(h), ours), h).toMatchObject({ kind: 'reply', inReplyTo: OUR });
+    }
+  });
+
+  it('treats a postmaster reply in our thread as a reply, not a bounce', async () => {
+    const r = await classifyInbound(raw(`In-Reply-To: ${OUR}`).toString().replace('a@example.it', 'postmaster@example.it') as unknown as Buffer, ours);
+    expect(r.kind).toBe('reply');
+  });
+
+  it('synthesizes a Message-ID when missing', async () => {
+    const b = Buffer.from(`From: a@example.it\r\nSubject: x\r\nIn-Reply-To: ${OUR}\r\n\r\nCiao`);
+    const r = await classifyInbound(b, ours);
+    expect(r).toMatchObject({ kind: 'reply', messageId: expect.stringMatching(/^<sha256:[0-9a-f]{64}@local>$/) });
+  });
 });

@@ -64,7 +64,11 @@ describe.skipIf(!greenmailUp)('ImapMailbox against GreenMail', () => {
       const [firstUid, secondUid] = [first.uid, second.uid];
 
       const got: { uid: number; raw: Buffer }[] = [];
-      for await (const m of box.fetchSince(firstUid - 1)) got.push(m);
+      for await (const m of box.fetchSince(firstUid - 1)) {
+        got.push(m);
+        // Must not deadlock on the INBOX lock.
+        if (got.length === 1) await box.deleteDraft(await box.appendToDrafts((await mk('in-loop')).raw));
+      }
       const uids = got.map((m) => m.uid);
       expect(uids).toEqual([...uids].sort((a, b) => a - b));
       expect(uids).toContain(firstUid);
