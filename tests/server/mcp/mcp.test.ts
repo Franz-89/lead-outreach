@@ -113,6 +113,18 @@ describe('approve_drafts', () => {
     expect(approvedOf(h, a.key)).toBe(false);
   });
 
+  it('refuses a held draft (draft-held), which a person can still approve from the app', async () => {
+    const h = await makeHarness();
+    h.seedSpace(testConfig({ allowExternalApproval: true }));
+    const a = h.seedLead({ draft: draftOf({ hold: 'keyword' }) });
+    const out = await callTool(h, await tokenOf(h), 'approve_drafts', { drafts: seen(a.key) });
+    expect(out.data.results).toEqual([{ issueKey: a.key, ok: false, error: 'draft-held' }]);
+    expect(approvedOf(h, a.key)).toBe(false);
+    const res = await h.inject('POST', '/api/drafts/approve', { drafts: seen(a.key) });
+    expect(res.json.results).toEqual([{ issueKey: a.key, ok: true }]);
+    expect(approvedOf(h, a.key)).toBe(true);
+  });
+
   it('refuses the whole call when any lead belongs to a space that does not allow it', async () => {
     const h = await makeHarness();
     h.seedSpace(testConfig({ allowExternalApproval: true }));
@@ -147,6 +159,15 @@ describe('get_thread', () => {
     expect(received.every((m: { untrusted?: boolean }) => m.untrusted === true)).toBe(true);
     expect(sent.some((m: { untrusted?: boolean }) => m.untrusted === true)).toBe(false);
     expect(out.data.messages.filter((m: { kind: string }) => m.kind === 'note')).toEqual([]);
+  });
+
+  it('marks the draft and the lead fields untrusted, and shows why a draft is held', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const { key } = h.seedLead({ draft: draftOf({ hold: 'keyword' }) });
+    const out = await callTool(h, await tokenOf(h), 'get_thread', { issueKey: key });
+    expect(out.data.draft).toMatchObject({ untrusted: true, hold: 'keyword' });
+    expect(out.data.lead).toMatchObject({ untrusted: true });
   });
 });
 

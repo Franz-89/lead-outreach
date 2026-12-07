@@ -1,5 +1,6 @@
 import type { ReplyAnalysis } from '../ai/reply-analysis.js';
 import type { OutreachStatus } from '../jira/leads.js';
+import type { HoldReason } from './drafts.js';
 
 export interface Decision {
   status: OutreachStatus;
@@ -9,6 +10,8 @@ export interface Decision {
   sendNow: boolean;
   /** The address must be added to the exclusion list. */
   exclude: boolean;
+  /** For a draft: the safety check that stops an auto-send, whatever the mode (only a person may approve it). */
+  hold?: HoldReason;
 }
 
 export interface DecideContext {
@@ -36,9 +39,17 @@ export function decide(analysis: ReplyAnalysis | Error, ctx: DecideContext): Dec
     case 'domanda': {
       const draft = analysis.bozza?.trim();
       if (!draft) return { status: 'richiede attenzione', sendNow: false, exclude: false };
-      const sendNow =
-        ctx.autoMode && !ctx.keywordHit && ctx.keywordsAvailable && (ctx.draftOk ?? true) && (ctx.substantive ?? true);
-      return { status: sendNow ? 'in conversazione' : 'da approvare', draft, sendNow, exclude: false };
+      const hold: HoldReason | undefined = ctx.keywordHit
+        ? 'keyword'
+        : !ctx.keywordsAvailable
+          ? 'keywords-missing'
+          : !(ctx.draftOk ?? true)
+            ? 'draft-check'
+            : !(ctx.substantive ?? true)
+              ? 'not-substantive'
+              : undefined;
+      const sendNow = ctx.autoMode && hold === undefined;
+      return { status: sendNow ? 'in conversazione' : 'da approvare', draft, sendNow, exclude: false, ...(hold ? { hold } : {}) };
     }
     case 'non_interessato':
     case 'conclusa':

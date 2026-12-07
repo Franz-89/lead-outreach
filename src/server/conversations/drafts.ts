@@ -8,6 +8,10 @@ export const DRAFT_PROPERTY = 'lead-outreach.draft';
 /** Keeps the property well under Jira's 32 KB limit. A longer draft is refused, never truncated. */
 export const MAX_BODY_CHARS = 12_000;
 
+/** Why a draft may not be approved by an external AI client (a person still can). */
+export const HOLD_REASONS = ['keyword', 'draft-check', 'not-substantive', 'keywords-missing', 'richiede-attenzione-history'] as const;
+export type HoldReason = (typeof HOLD_REASONS)[number];
+
 export const draftSchema = z.object({
   subject: z.string(),
   body: z.string(),
@@ -20,6 +24,8 @@ export const draftSchema = z.object({
   imapUid: z.number().int().positive().optional(),
   approved: z.boolean(),
   createdAt: z.string().min(1),
+  /** Set when a safety check would have stopped an auto-send: only a person may approve the draft. */
+  hold: z.enum(HOLD_REASONS).optional(),
 });
 export type ReplyDraft = z.infer<typeof draftSchema>;
 
@@ -48,15 +54,32 @@ export class DraftChangedError extends Error {
   }
 }
 
+/** The draft is held by a safety check and the caller (an external AI client) may not approve it. */
+export class DraftHeldError extends Error {
+  constructor(
+    readonly issueKey: string,
+    readonly reason: HoldReason,
+  ) {
+    super(`the draft of ${issueKey} is held (${reason}): a person must approve it`);
+    this.name = 'DraftHeldError';
+  }
+}
+
 /**
  * Marks the draft as approved (the send loop picks it up). The approval is bound to the version the caller saw:
- * when the stored draft has another `createdAt` it throws `DraftChangedError` and approves nothing.
- * Returns the draft, or null when there is none.
+ * when the stored draft has another `createdAt` it throws `DraftChangedError` and approves nothing. With
+ * `refuseHeld` (an external AI client) a held draft throws `DraftHeldError`. Returns the draft, or null when there is none.
  */
-export async function approveDraft(client: JiraClient, issueKey: string, seenCreatedAt: string): Promise<ReplyDraft | null> {
+export async function approveDraft(
+  client: JiraClient,
+  issueKey: string,
+  seenCreatedAt: string,
+  opts: { refuseHeld?: boolean } = {},
+): Promise<ReplyDraft | null> {
   const draft = await readDraft(client, issueKey);
   if (!draft) return null;
   if (draft.createdAt !== seenCreatedAt) throw new DraftChangedError(issueKey);
+  if (opts.refuseHeld && draft.hold) throw new DraftHeldError(issueKey, draft.hold);
   const approved = { ...draft, approved: true };
   await saveDraft(client, issueKey, approved);
   return approved;

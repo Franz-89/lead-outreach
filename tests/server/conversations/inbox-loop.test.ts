@@ -272,6 +272,7 @@ describe('InboxLoop', () => {
     expect(status(h)).toBe('richiede attenzione');
     expect(h.requeue).not.toHaveBeenCalled();
     expect(h.db.select().from(inboundLog).get()).toMatchObject({ kind: 'reply', issueKey: h.issue.key });
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ hold: 'richiede-attenzione-history' });
   });
 
   it('a lead already "richiede attenzione" who asks to unsubscribe is still excluded', async () => {
@@ -283,6 +284,13 @@ describe('InboxLoop', () => {
     // An unsubscribe is the one answer that still changes the status (as the Disiscrizione subject does).
     expect(status(h)).toBe('disiscritto');
     expect(h.requeue).not.toHaveBeenCalled();
+  });
+
+  it('manual mode: a draft answering a call request is held with the reason', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa, possiamo fare una chiamata domani mattina per parlarne meglio?' }) }];
+    await h.loop.tick();
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false, hold: 'keyword' });
   });
 
   it('auto mode: a call or meeting request is never auto-sent', async () => {

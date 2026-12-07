@@ -88,6 +88,7 @@ export async function conversationDetail(deps: ApiDeps, issueKey: string) {
           mailbox: draft.mailbox,
           language: draft.language,
           createdAt: draft.createdAt,
+          ...(draft.hold ? { hold: draft.hold } : {}),
         }
       : null,
   };

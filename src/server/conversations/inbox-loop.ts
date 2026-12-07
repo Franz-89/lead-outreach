@@ -666,7 +666,7 @@ export class InboxLoop {
     // A lead already waiting for a person stays with the person: never an auto-send, any draft waits for approval.
     // Only an unsubscribe still moves it on.
     if (lead.status === 'richiede attenzione' && !decision.exclude) {
-      decision = { ...decision, status: 'richiede attenzione', sendNow: false };
+      decision = { ...decision, status: 'richiede attenzione', sendNow: false, hold: decision.hold ?? 'richiede-attenzione-history' };
     }
 
     if (decision.exclude) await this.excludeAll(cfg, [lead.email, reply.from]);
@@ -699,6 +699,7 @@ export class InboxLoop {
         ...(imapUid !== undefined ? { imapUid } : {}),
         approved: decision.sendNow,
         createdAt: this.now().toUTC().toISO()!,
+        ...(decision.hold ? { hold: decision.hold } : {}),
       });
     } else {
       // A draft of an earlier reply must not survive a conversation that now needs no answer.

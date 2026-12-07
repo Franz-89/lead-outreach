@@ -27,6 +27,17 @@ describe('decide', () => {
     expect(d.draft).toBe('Ciao');
   });
 
+  it('a draft records why it may not be sent without a person, whatever the mode', () => {
+    for (const mode of [auto, manual]) {
+      expect(decide(a('interessato', 'Ciao'), { ...mode, keywordHit: true }).hold).toBe('keyword');
+      expect(decide(a('interessato', 'Ciao'), { ...mode, keywordsAvailable: false }).hold).toBe('keywords-missing');
+      expect(decide(a('interessato', 'Ciao'), { ...mode, draftOk: false }).hold).toBe('draft-check');
+      expect(decide(a('interessato', 'Ciao'), { ...mode, substantive: false }).hold).toBe('not-substantive');
+    }
+    expect(decide(a('interessato', 'Ciao'), manual).hold).toBeUndefined();
+    expect(decide(a('interessato', 'Ciao'), auto).hold).toBeUndefined();
+  });
+
   it('a language without keywords is never auto-sent', () => {
     const d = decide(a('interessato', 'Hallo'), { ...auto, keywordsAvailable: false });
     expect(d.sendNow).toBe(false);

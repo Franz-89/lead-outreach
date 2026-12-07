@@ -5,6 +5,7 @@ import { analyzeReply } from '../ai/reply-analysis.js';
 import {
   approveDraft,
   DraftChangedError,
+  DraftHeldError,
   discardDraft,
   MAX_BODY_CHARS,
   readDraft,
@@ -62,7 +63,8 @@ export interface ApproveResult {
  * not from the cache): a `richiede attenzione` lead never has an approvable draft. This PC does not need the
  * sending lease: the lease holder sends at its next queue rebuild; if this PC is the holder it is rebuilt now.
  */
-export async function approveDrafts(deps: ApiDeps, items: ApprovalItem[]) {
+/** `refuseHeld`: the caller is an external AI client, which may not approve a draft held by a safety check. */
+export async function approveDrafts(deps: ApiDeps, items: ApprovalItem[], opts: { refuseHeld?: boolean } = {}) {
   const results: ApproveResult[] = [];
   const approvedSpaces = new Set<string>();
   const done = new Set<string>();
@@ -75,7 +77,7 @@ export async function approveDrafts(deps: ApiDeps, items: ApprovalItem[]) {
         results.push({ issueKey, ok: false, error: `not-approvable: ${status}` });
         continue;
       }
-      if (!(await approveDraft(client, issueKey, createdAt))) {
+      if (!(await approveDraft(client, issueKey, createdAt, opts))) {
         results.push({ issueKey, ok: false, error: 'no-draft' });
         continue;
       }
@@ -83,7 +85,11 @@ export async function approveDrafts(deps: ApiDeps, items: ApprovalItem[]) {
       results.push({ issueKey, ok: true });
     } catch (err) {
       const error =
-        err instanceof DraftChangedError ? 'draft-changed' : err instanceof HttpError ? err.code : err instanceof JiraError ? 'jira' : 'error';
+        err instanceof DraftChangedError
+          ? 'draft-changed'
+          : err instanceof DraftHeldError
+            ? 'draft-held'
+            : err instanceof HttpError ? err.code : err instanceof JiraError ? 'jira' : 'error';
       results.push({ issueKey, ok: false, error });
     }
   }
