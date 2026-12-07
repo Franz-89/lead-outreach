@@ -363,4 +363,20 @@ describe('JiraClient', () => {
     await client.enableFieldOptions('f', '5', [{ id: '1', value: 'a', disabled: true }]);
     expect(put).toEqual({ options: [{ id: '1', value: 'a', disabled: false }] });
   });
+  it('listComments paginates with startAt/maxResults until total is reached', async () => {
+    const { client } = makeClient();
+    const urls: string[] = [];
+    const all = Array.from({ length: 5 }, (_, i) => ({ id: String(i), created: `c${i}`, body: { n: i }, author: 'x' }));
+    server.use(
+      http.get(`${BASE}/rest/api/3/issue/LO-1/comment`, ({ request }) => {
+        urls.push(request.url);
+        const startAt = Number(new URL(request.url).searchParams.get('startAt'));
+        return HttpResponse.json({ startAt, total: 5, comments: all.slice(startAt, startAt + 2) });
+      }),
+    );
+    const out: unknown[] = [];
+    for await (const c of client.listComments('LO-1')) out.push(c);
+    expect(out).toEqual(all.map(({ id, created, body }) => ({ id, created, body })));
+    expect(urls[0]).toContain('startAt=0');
+  });
 });

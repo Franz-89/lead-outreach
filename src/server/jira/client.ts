@@ -183,6 +183,20 @@ export class JiraClient {
     });
   }
 
+  /** Lists the comments of an issue, oldest first, following startAt/maxResults pagination. */
+  async *listComments(key: string): AsyncIterable<{ id: string; created: string; body: unknown }> {
+    let startAt = 0;
+    for (;;) {
+      const page = await this.json<{
+        comments: { id: string; created: string; body: unknown }[];
+        total: number;
+      }>('GET', `/rest/api/3/issue/${encodeURIComponent(key)}/comment?startAt=${startAt}&maxResults=${PAGE_SIZE}`);
+      for (const c of page.comments) yield { id: c.id, created: c.created, body: c.body };
+      startAt += page.comments.length;
+      if (page.comments.length === 0 || startAt >= page.total) return;
+    }
+  }
+
   async addLabels(key: string, labels: string[]): Promise<void> {
     await this.request('PUT', `/rest/api/3/issue/${encodeURIComponent(key)}`, {
       body: { update: { labels: labels.map((add) => ({ add })) } },

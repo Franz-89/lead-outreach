@@ -220,13 +220,13 @@
   - `logActivity(client, issueKey, entry: { direction: 'out'|'in'; at; subject; body; messageId; note? })`: commento ADF con intestazione `[Lead Outreach] Inviata` o `[Lead Outreach] Ricevuta`, e corpo troncato a 5.000 caratteri
   - `logActivity` scrive anche i dati in forma leggibile dalla macchina, in un pannello ADF di tipo `info`, per ricostruire `send_log` da Jira: `readActivity(client, issueKey): Promise<ActivityEntry[]>`
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - `syncLeads` mappa i campi tramite `fieldMap`, salta l'issue di configurazione e salta un lead senza email (contato in `skipped`);
   - un roundtrip `logActivity` → `readActivity` restituisce gli stessi `messageId`, `direction` e `at`
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: sync leads and log activity to jira`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: sync leads and log activity to jira`
 
 ## Fase 3 — Posta
 

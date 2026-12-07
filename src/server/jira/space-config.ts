@@ -67,7 +67,7 @@ export const exclusionSchema = z.object({
 });
 export type Exclusion = z.infer<typeof exclusionSchema>;
 
-const SPACE_KEY_RE = /^[A-Z][A-Z0-9_]+$/;
+export const SPACE_KEY_RE = /^[A-Z][A-Z0-9_]+$/;
 
 /** Finds the config issue of a space (oldest if several); null when absent. Never creates. */
 export async function findConfigIssue(client: JiraClient, spaceKey: string): Promise<string | null> {

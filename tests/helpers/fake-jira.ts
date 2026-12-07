@@ -16,6 +16,9 @@ export interface FakeIssue {
   labels: string[];
   issueType: string;
   properties: Map<string, unknown>;
+  /** Custom/system field values returned by search and written by PUT issue. */
+  fields: Record<string, unknown>;
+  comments: { id: string; created: string; body: unknown }[];
 }
 
 export interface FakeField {
@@ -45,6 +48,8 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
 
   /** Ordered log of property writes/deletes, as `PUT key` / `DELETE key`, for ordering assertions. */
   const propertyLog: string[] = [];
+  /** JQL strings received by search/jql. */
+  const searchLog: string[] = [];
 
   function addIssue(project: string, summary: string, labels: string[], issueType = 'Task') {
     const n = (counters.get(project) ?? 0) + 1;
@@ -57,6 +62,8 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
       labels,
       issueType,
       properties: new Map(),
+      fields: {},
+      comments: [],
     };
     issues.push(issue);
     return issue;
@@ -97,11 +104,20 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
       const { jql } = (await request.json()) as { jql: string };
       const project = /project\s*=\s*"?([A-Za-z0-9_]+)"?/.exec(jql)?.[1];
       const label = /labels\s*=\s*"?([\w-]+)"?/.exec(jql)?.[1];
+      const excluded = /labels\s*!=\s*"?([\w-]+)"?/.exec(jql)?.[1];
+      searchLog.push(jql);
       const matches = issues.filter(
-        (i) => (!project || i.project === project) && (!label || i.labels.includes(label)),
+        (i) =>
+          (!project || i.project === project) &&
+          (!label || i.labels.includes(label)) &&
+          (!excluded || !i.labels.includes(excluded)),
       );
       return HttpResponse.json({
-        issues: matches.map((i) => ({ key: i.key, id: i.id, fields: { summary: i.summary } })),
+        issues: matches.map((i) => ({
+          key: i.key,
+          id: i.id,
+          fields: { summary: i.summary, labels: i.labels, ...i.fields },
+        })),
         isLast: true,
       });
     }),
@@ -117,6 +133,38 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
       const f = body.fields;
       const issue = addIssue(f.project.key, f.summary, f.labels, f.issuetype.name);
       return HttpResponse.json({ key: issue.key, id: issue.id }, { status: 201 });
+    }),
+    http.put(`${base}/issue/:key`, async ({ params, request }) => {
+      const issue = find(String(params.key));
+      if (!issue) return new HttpResponse(null, { status: 404 });
+      const { fields: updates } = (await request.json()) as { fields?: Record<string, unknown> };
+      Object.assign(issue.fields, updates ?? {});
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get(`${base}/issue/:key/comment`, ({ params, request }) => {
+      const issue = find(String(params.key));
+      if (!issue) return new HttpResponse(null, { status: 404 });
+      const url = new URL(request.url);
+      const startAt = Number(url.searchParams.get('startAt') ?? 0);
+      const maxResults = Number(url.searchParams.get('maxResults') ?? 50);
+      return HttpResponse.json({
+        startAt,
+        maxResults,
+        total: issue.comments.length,
+        comments: issue.comments.slice(startAt, startAt + maxResults),
+      });
+    }),
+    http.post(`${base}/issue/:key/comment`, async ({ params, request }) => {
+      const issue = find(String(params.key));
+      if (!issue) return new HttpResponse(null, { status: 404 });
+      const { body } = (await request.json()) as { body: unknown };
+      const comment = {
+        id: String(issue.comments.length + 1),
+        created: new Date(Date.UTC(2026, 0, 1, 0, 0, issue.comments.length)).toISOString(),
+        body,
+      };
+      issue.comments.push(comment);
+      return HttpResponse.json(comment, { status: 201 });
     }),
     http.get(`${base}/issue/:key/properties/:prop`, ({ params }) => {
       const issue = find(String(params.key));
@@ -212,5 +260,5 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
     }),
   ];
 
-  return { handlers, issues, addIssue, find, propertyLog, fields, addField, projectId };
+  return { handlers, issues, addIssue, find, propertyLog, searchLog, fields, addField, projectId };
 }
