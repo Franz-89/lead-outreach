@@ -1,0 +1,233 @@
+import type {
+  Adf,
+  JiraField,
+  JiraFieldDefinition,
+  JiraIssue,
+  JiraSpace,
+  JiraUser,
+} from './types.js';
+
+export class JiraError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = 'JiraError';
+  }
+}
+
+export class JiraAuthError extends JiraError {
+  constructor(message: string, status: number) {
+    super(message, status);
+    this.name = 'JiraAuthError';
+  }
+}
+
+export class JiraRateLimitError extends JiraError {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number,
+  ) {
+    super(message, 429);
+    this.name = 'JiraRateLimitError';
+  }
+}
+
+export interface JiraClientOptions {
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const MAX_RATE_LIMIT_RETRIES = 3;
+const DEFAULT_RETRY_AFTER_MS = 1000;
+const MAX_PROPERTY_BYTES = 32768;
+const PAGE_SIZE = 100;
+
+function parseRetryAfter(header: string | null): number {
+  if (header === null) return DEFAULT_RETRY_AFTER_MS;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const date = Date.parse(header);
+  if (!Number.isNaN(date)) return Math.max(0, date - Date.now());
+  return DEFAULT_RETRY_AFTER_MS;
+}
+
+export class JiraClient {
+  private readonly baseUrl: string;
+  private readonly authHeader: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(
+    baseUrl: string,
+    email: string,
+    token: string,
+    options: JiraClientOptions = {},
+  ) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.authHeader = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
+    this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
+
+  /** Performs a request with retry policy; returns the raw response for 2xx (and 404 if allowed). */
+  private async request(
+    method: string,
+    path: string,
+    opts: { body?: unknown; allow404?: boolean } = {},
+  ): Promise<Response> {
+    let rateLimitRetries = 0;
+    let serverErrorRetried = false;
+    for (;;) {
+      const res = await this.fetchFn(`${this.baseUrl}${path}`, {
+        method,
+        headers: {
+          Authorization: this.authHeader,
+          Accept: 'application/json',
+          ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      });
+      if (res.ok) return res;
+      if (res.status === 404 && opts.allow404) return res;
+
+      const where = `${method} ${path.split('?')[0]}`;
+      if (res.status === 401 || res.status === 403) {
+        throw new JiraAuthError(`Jira authentication failed (${res.status}) for ${where}`, res.status);
+      }
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfter(res.headers.get('Retry-After'));
+        if (rateLimitRetries >= MAX_RATE_LIMIT_RETRIES) {
+          throw new JiraRateLimitError(`Jira rate limit exceeded for ${where}`, retryAfterMs);
+        }
+        rateLimitRetries++;
+        await this.sleep(retryAfterMs);
+        continue;
+      }
+      if (res.status >= 500 && !serverErrorRetried) {
+        serverErrorRetried = true;
+        continue;
+      }
+      throw new JiraError(`Jira request failed (${res.status}) for ${where}`, res.status);
+    }
+  }
+
+  private async json<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const res = await this.request(method, path, { body });
+    return (await res.json()) as T;
+  }
+
+  async myself(): Promise<JiraUser> {
+    const u = await this.json<JiraUser>('GET', '/rest/api/3/myself');
+    return { accountId: u.accountId, displayName: u.displayName };
+  }
+
+  async listSpaces(): Promise<JiraSpace[]> {
+    const spaces: JiraSpace[] = [];
+    let startAt = 0;
+    for (;;) {
+      const page = await this.json<{
+        values: { key: string; name: string; id: string }[];
+        isLast?: boolean;
+      }>('GET', `/rest/api/3/project/search?startAt=${startAt}&maxResults=${PAGE_SIZE}`);
+      for (const p of page.values) spaces.push({ key: p.key, name: p.name, id: p.id });
+      if (page.isLast !== false || page.values.length === 0) break;
+      startAt += page.values.length;
+    }
+    return spaces;
+  }
+
+  async *search(jql: string, fields: string[]): AsyncIterable<JiraIssue> {
+    let nextPageToken: string | undefined;
+    for (;;) {
+      const page = await this.json<{
+        issues: JiraIssue[];
+        nextPageToken?: string;
+        isLast?: boolean;
+      }>('POST', '/rest/api/3/search/jql', {
+        jql,
+        fields,
+        maxResults: PAGE_SIZE,
+        ...(nextPageToken ? { nextPageToken } : {}),
+      });
+      for (const issue of page.issues) yield issue;
+      if (page.isLast || !page.nextPageToken) return;
+      nextPageToken = page.nextPageToken;
+    }
+  }
+
+  getIssue(key: string, fields: string[]): Promise<JiraIssue> {
+    const qs = new URLSearchParams({ fields: fields.join(',') });
+    return this.json('GET', `/rest/api/3/issue/${encodeURIComponent(key)}?${qs}`);
+  }
+
+  async updateFields(key: string, fields: Record<string, unknown>): Promise<void> {
+    await this.request('PUT', `/rest/api/3/issue/${encodeURIComponent(key)}`, { body: { fields } });
+  }
+
+  async addComment(key: string, adfBody: Adf): Promise<void> {
+    await this.request('POST', `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, {
+      body: { body: adfBody },
+    });
+  }
+
+  async addLabels(key: string, labels: string[]): Promise<void> {
+    await this.request('PUT', `/rest/api/3/issue/${encodeURIComponent(key)}`, {
+      body: { update: { labels: labels.map((add) => ({ add })) } },
+    });
+  }
+
+  async removeLabels(key: string, labels: string[]): Promise<void> {
+    await this.request('PUT', `/rest/api/3/issue/${encodeURIComponent(key)}`, {
+      body: { update: { labels: labels.map((remove) => ({ remove })) } },
+    });
+  }
+
+  private propertyPath(issueKey: string, propKey: string): string {
+    return `/rest/api/3/issue/${encodeURIComponent(issueKey)}/properties/${encodeURIComponent(propKey)}`;
+  }
+
+  async getProperty<T>(issueKey: string, propKey: string): Promise<T | null> {
+    const res = await this.request('GET', this.propertyPath(issueKey, propKey), { allow404: true });
+    if (res.status === 404) return null;
+    const data = (await res.json()) as { value: T };
+    return data.value;
+  }
+
+  async setProperty(issueKey: string, propKey: string, value: unknown): Promise<void> {
+    const serialized = JSON.stringify(value);
+    if (Buffer.byteLength(serialized, 'utf8') > MAX_PROPERTY_BYTES) {
+      throw new JiraError('property too large');
+    }
+    await this.request('PUT', this.propertyPath(issueKey, propKey), { body: value });
+  }
+
+  async deleteProperty(issueKey: string, propKey: string): Promise<void> {
+    await this.request('DELETE', this.propertyPath(issueKey, propKey), { allow404: true });
+  }
+
+  listFields(): Promise<JiraField[]> {
+    return this.json('GET', '/rest/api/3/field');
+  }
+
+  createField(def: JiraFieldDefinition): Promise<JiraField> {
+    return this.json('POST', '/rest/api/3/field', def);
+  }
+
+  createIssue(
+    spaceKey: string,
+    issueType: string,
+    summary: string,
+    labels: string[],
+  ): Promise<{ key: string; id: string }> {
+    return this.json('POST', '/rest/api/3/issue', {
+      fields: {
+        project: { key: spaceKey },
+        issuetype: { name: issueType },
+        summary,
+        labels,
+      },
+    });
+  }
+}

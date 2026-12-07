@@ -118,16 +118,16 @@
   - `listFields()`, `createField(def)`, `createIssue(spaceKey, issueType, summary, labels)`
 - Errori: `JiraAuthError` (401/403), `JiraRateLimitError` (429, con `retryAfterMs`), `JiraError`. Su 429 ritenta fino a 3 volte rispettando `Retry-After`. Con 5xx ritenta una volta.
 
-- [ ] **Passo 1:** test con msw:
+- [x] **Passo 1:** test con msw:
   - l'autenticazione Basic usa `email:token` in base64;
   - `search` attraversa 2 pagine;
   - un 429 con `Retry-After: 1` viene ritentato e poi riesce;
   - un 401 lancia `JiraAuthError`;
   - `setProperty` con un valore oltre 32.768 byte lancia `JiraError('property too large')` prima della chiamata
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare con `fetch` nativo
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: add jira client`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare con `fetch` nativo
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: add jira client`
 
 ### Task 2.2: Configurazione condivisa dello spazio
 
