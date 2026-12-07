@@ -764,14 +764,14 @@ Spec §13-bis.
 **File:**
 - Crea: `README.md` (in italiano), `.env.example` (solo `PORT` e `LEAD_OUTREACH_DATA_DIR`), `docs/setup-ionos.md` (SPF, DKIM e DMARC per IONOS, riscaldamento delle caselle, limiti), `docs/legal-note.md` (sintesi delle note legali della ricerca, con l'invito a verificarle con un consulente)
 
-- [ ] **Passo 1:** scrivere il README:
+- [x] **Passo 1:** scrivere il README:
   - requisiti: Node 22 e Claude Code o Codex;
   - installazione: `npm ci` e `npm run build`;
   - avvio: `npm start` e apertura di `http://localhost:4780`;
   - configurazione iniziale;
   - un solo PC con l'incarico per spazio;
   - modalità automatica
-- [ ] **Passo 2:** verificare il README su una cartella pulita: clone, `npm ci`, `npm run build`, `npm start` e procedura guidata fino al test di connessione Jira
-- [ ] **Passo 3:** commit `docs: installation and configuration guide`
+- [x] **Passo 2:** verificare il README su una cartella pulita: clone, `npm ci`, `npm run build`, `npm start` e procedura guidata fino al test di connessione Jira (verificato fino all'avvio e alla risposta della UI e dell'API; il test di connessione Jira resta alla prova dal vivo; su questo PC `npm ci` richiede `--ignore-scripts`, vedi README)
+- [x] **Passo 3:** commit `docs: installation and configuration guide`
 - [ ] **Passo 4:** creare il repository GitHub privato e aprire la PR (Francesco fa il merge)
 - [ ] **Passo 5:** invitare Tommaso come collaboratore (Francesco)
