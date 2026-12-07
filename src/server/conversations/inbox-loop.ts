@@ -663,6 +663,11 @@ export class InboxLoop {
     if (fullDraft !== undefined && fullDraft.length > MAX_BODY_CHARS) {
       decision = { status: 'richiede attenzione', sendNow: false, exclude: false };
     }
+    // A lead already waiting for a person stays with the person: never an auto-send, any draft waits for approval.
+    // Only an unsubscribe still moves it on.
+    if (lead.status === 'richiede attenzione' && !decision.exclude) {
+      decision = { ...decision, status: 'richiede attenzione', sendNow: false };
+    }
 
     if (decision.exclude) await this.excludeAll(cfg, [lead.email, reply.from]);
 

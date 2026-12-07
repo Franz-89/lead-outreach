@@ -263,6 +263,28 @@ describe('InboxLoop', () => {
     expect(listed).toHaveLength(1);
   });
 
+  it('a lead already "richiede attenzione" keeps that status: the reply is logged, the draft waits unapproved', async () => {
+    const h = harness({ autoMode: true, status: 'richiede attenzione' });
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(comments(h)).toBe(1);
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false });
+    expect(status(h)).toBe('richiede attenzione');
+    expect(h.requeue).not.toHaveBeenCalled();
+    expect(h.db.select().from(inboundLog).get()).toMatchObject({ kind: 'reply', issueKey: h.issue.key });
+  });
+
+  it('a lead already "richiede attenzione" who asks to unsubscribe is still excluded', async () => {
+    const h = harness({ autoMode: true, status: 'richiede attenzione' });
+    h.aiAnswer.current = { classificazione: 'disiscrizione', motivo: 'stop', bozza: '' };
+    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Non scriveteci più, rimuoveteci dalla vostra lista contatti per favore.' }) }];
+    await h.loop.tick();
+    expect((await readExclusions(client, 'LO')).map((e) => e.address)).toContain('mario@example.it');
+    // An unsubscribe is the one answer that still changes the status (as the Disiscrizione subject does).
+    expect(status(h)).toBe('disiscritto');
+    expect(h.requeue).not.toHaveBeenCalled();
+  });
+
   it('auto mode: a call or meeting request is never auto-sent', async () => {
     const h = harness({ autoMode: true });
     h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa, possiamo fare una chiamata domani mattina per parlarne meglio?' }) }];
