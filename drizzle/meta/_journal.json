@@ -15,6 +15,13 @@
       "when": 1796662463414,
       "tag": "0001_uneven_chameleon",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796665601537,
+      "tag": "0002_motionless_lionheart",
+      "breakpoints": true
     }
   ]
 }

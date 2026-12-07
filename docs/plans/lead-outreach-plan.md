@@ -482,15 +482,15 @@
   - `JobRunner` con stato in SQLite (`jobs(id, type, params, progress, state, error)`): un lavoro alla volta per tipo, ripreso al riavvio
   - `ensureLanguage(spaceKey, lang)`: se mancano template o parole chiave per quella lingua, avvia i lavori di traduzione. Il lead resta `da contattare` con `nextSendAt` vuoto finché la lingua non è pronta
 
-- [ ] **Passo 1:** test con `AiRunner` finto:
+- [x] **Passo 1:** test con `AiRunner` finto:
   - `generateTemplates` con count 45 → 3 chiamate (20, 20, 5) e 45 varianti salvate;
   - se si interrompe al blocco 2 e si riprende, le chiamate totali restano 3;
   - una variante con `{prezzo}` viene scartata;
   - due varianti quasi uguali → ne resta una
 - [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** scrivere i prompt. Devono contenere: l'offerta dello spazio, il divieto di parole spam (es. "gratis", "offerta imperdibile", maiuscole, punti esclamativi multipli), lunghezza 60–140 parole, nessun link nel primo contatto e l'output JSON `{ templates: [{ subject; body }] }`. Implementare il codice
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: ai template generation and translation jobs`
+- [x] **Passo 3:** scrivere i prompt. Devono contenere: l'offerta dello spazio, il divieto di parole spam (es. "gratis", "offerta imperdibile", maiuscole, punti esclamativi multipli), lunghezza 60–140 parole, nessun link nel primo contatto e l'output JSON `{ templates: [{ subject; body }] }`. Implementare il codice
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: ai template generation and translation jobs`
 
 ### Task 6.3: Analisi delle risposte e decisione
 

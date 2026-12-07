@@ -1,0 +1,67 @@
+import type { JiraClient } from '../jira/client.js';
+import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.js';
+
+/**
+ * Safety keywords (spec 12.1): when a reply contains one of these and the AI did not classify it
+ * as `richiede_persona`, auto mode must not send (a draft for approval is created instead).
+ * Matching is done on lowercase text by the caller.
+ */
+export const BASE_KEYWORDS: { it: string[]; en: string[] } = {
+  it: [
+    // call / meeting / appointment
+    'chiamare', 'chiamarmi', 'chiamami', 'richiamare', 'richiamarmi', 'telefono', 'telefonata', 'telefonare',
+    'numero di cellulare', 'incontro', 'incontrarci', 'appuntamento', 'colloquio', 'riunione', 'videochiamata',
+    'call', 'meeting', 'fissare', 'disponibilità', 'passare da noi', 'venire a trovarci',
+    // price / contract / negotiation
+    'prezzo', 'prezzi', 'costo', 'costi', 'preventivo', 'listino', 'sconto', 'contratto', 'trattativa',
+    'fattura', 'pagamento', 'ordine', 'proposta commerciale',
+    // complaint
+    'reclamo', 'lamentela', 'disservizio', 'rimborso', 'segnalazione',
+    // legal
+    'avvocato', 'legale', 'diffida', 'denuncia', 'querela', 'garante', 'privacy', 'gdpr', 'tribunale',
+    // unsubscribe
+    'disiscrivere', 'disiscrizione', 'cancellare', 'cancellatemi', 'rimuovere', 'non contattare',
+    'non scrivermi', 'non inviare', 'stop', 'spam',
+  ],
+  en: [
+    // call / meeting / appointment
+    'call', 'phone', 'telephone', 'ring me', 'call me', 'callback', 'meeting', 'meet', 'appointment',
+    'interview', 'schedule', 'book a time', 'video call', 'zoom', 'teams', 'availability', 'mobile number',
+    // price / contract / negotiation
+    'price', 'prices', 'pricing', 'cost', 'quote', 'quotation', 'discount', 'contract', 'negotiation',
+    'invoice', 'payment', 'order', 'proposal',
+    // complaint
+    'complaint', 'complain', 'refund', 'unacceptable', 'report you',
+    // legal
+    'lawyer', 'attorney', 'legal', 'lawsuit', 'sue', 'gdpr', 'privacy', 'data protection', 'court',
+    // unsubscribe
+    'unsubscribe', 'remove me', 'take me off', 'opt out', 'do not contact', "don't contact", 'stop emailing',
+    'stop', 'spam',
+  ],
+};
+
+const keywordsProperty = (lang: string): string => `lead-outreach.keywords.${lang}`;
+
+/**
+ * Safety keywords for a language: the list stored on the space's config issue, else the built-in
+ * list for it/en, else null (language not ready: replies are never auto-sent).
+ */
+export async function readKeywords(client: JiraClient, spaceKey: string, lang: string): Promise<string[] | null> {
+  const issueKey = await findConfigIssue(client, spaceKey);
+  if (issueKey) {
+    const stored = await client.getProperty<string[]>(issueKey, keywordsProperty(lang));
+    if (Array.isArray(stored) && stored.length > 0) return stored;
+  }
+  return lang === 'it' || lang === 'en' ? [...BASE_KEYWORDS[lang]] : null;
+}
+
+/** Stores the keyword list (a few KB at most, well under the 32 KB property limit). */
+export async function writeKeywords(
+  client: JiraClient,
+  spaceKey: string,
+  lang: string,
+  keywords: string[],
+): Promise<void> {
+  const issueKey = await findOrCreateConfigIssue(client, spaceKey);
+  await client.setProperty(issueKey, keywordsProperty(lang), keywords);
+}

@@ -75,3 +75,16 @@ export const uiSeen = sqliteTable(
   },
   (t) => [primaryKey({ columns: [t.spaceKey, t.issueKey] })],
 );
+
+/** Persistent AI jobs (template generation / translation). `params` is JSON text. */
+export const jobs = sqliteTable('jobs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  type: text('type').notNull(),
+  params: text('params').notNull(),
+  progress: integer('progress').notNull().default(0),
+  state: text('state', { enum: ['pending', 'running', 'done', 'failed'] })
+    .notNull()
+    .default('pending'),
+  error: text('error'),
+  updatedAt: text('updated_at').notNull(),
+});
