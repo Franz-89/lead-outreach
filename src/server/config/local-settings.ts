@@ -12,6 +12,8 @@ export const MailboxLocalSchema = z
     smtpPort: z.number().int().positive().default(465),
     imapHost: z.string().default('imap.ionos.it'),
     imapPort: z.number().int().positive().default(993),
+    /** DKIM selectors to check for this mailbox; defaults to the IONOS ones (health/ionos.ts). */
+    dkimSelectors: z.array(z.string().min(1)).min(1).optional(),
     firstUseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'expected ISO date YYYY-MM-DD'),
   })
   .strict();

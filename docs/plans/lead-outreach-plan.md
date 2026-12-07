@@ -571,7 +571,7 @@
   - `checkRecipient(address, resolver, { skipRoleAddresses }): { ok: boolean; reason?: 'syntax'|'no-mx'|'role'|'excluded' }`. Prefissi di ruolo: `info, admin, noreply, no-reply, postmaster, abuse, support, sales, marketing, hr, jobs`
   - `HealthLoop`: i controlli DNS e delle liste nere girano all'avvio e poi ogni 24 h; i rimbalzi si ricalcolano dopo ogni invio e ogni rimbalzo
 
-- [ ] **Passo 1:** test:
+- [x] **Passo 1:** test:
   - un dominio senza SPF dà `fail` e luce rossa bloccata;
   - DMARC assente dà giallo;
   - una risposta DNSBL `127.255.255.254` dà `unknown`, non `fail`;
@@ -579,10 +579,10 @@
   - 2 su 100 dà giallo;
   - `checkRecipient('info@x.it')` con `skipRoleAddresses` dà `role`;
   - un dominio senza MX dà `no-mx`
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare con `node:dns/promises`, iniettando il resolver
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: deliverability health checks and auto-pause`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare con `node:dns/promises`, iniettando il resolver
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: deliverability health checks and auto-pause`
 
 ## Fase 8 — API e interfaccia
 

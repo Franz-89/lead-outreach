@@ -54,4 +54,10 @@ describe('local settings', () => {
     expect(() => saveSettings({ ai: { provider: 'gpt' } } as never, temp())).toThrow();
     expect(() => saveSettings({ ai: { provider: 'claude' }, mailboxes: [{ ...mailbox, firstUseDate: 'yesterday' }] }, temp())).toThrow();
   });
+  it('accepts optional dkimSelectors and rejects an empty or non-string list', () => {
+    const saved = saveSettings({ mailboxes: [{ ...mailbox, dkimSelectors: ['sel1'] }] }, temp());
+    expect(saved.mailboxes[0]?.dkimSelectors).toEqual(['sel1']);
+    expect(() => saveSettings({ mailboxes: [{ ...mailbox, dkimSelectors: [] }] }, temp())).toThrow();
+    expect(() => saveSettings({ mailboxes: [{ ...mailbox, dkimSelectors: [1] }] } as never, temp())).toThrow();
+  });
 });
