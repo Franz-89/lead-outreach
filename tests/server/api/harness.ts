@@ -102,6 +102,10 @@ export async function makeHarness(opts: { jira?: boolean } = {}): Promise<Harnes
       calls.push(`takeLease ${key}`);
       return { ok: runtimeState.current.heldByThisPc, state: runtimeState.current };
     }),
+    releaseLease: vi.fn(async (key: string, target?: { machineId: string }) => {
+      calls.push(`release ${key}${target ? ` to ${target.machineId}` : ''}`);
+      return { ok: runtimeState.current.heldByThisPc, state: runtimeState.current };
+    }),
     pause: async (key: string) => void calls.push(`pause ${key}`),
     resume: async (key: string) => void calls.push(`resume ${key}`),
     refreshSpace: async (key: string) => void calls.push(`refresh ${key}`),

@@ -68,6 +68,10 @@ interface SpaceEntry {
   /** Recovery, inbox pass and queue rebuild are done: sending may start. */
   ready: boolean;
   sendTimer: unknown;
+  /** The send tick in flight, if any: recovery and hand-over wait for it. */
+  sending: Promise<unknown> | undefined;
+  /** The lease was handed over from the UI: never taken back automatically, only by an explicit take. */
+  handedOver: boolean;
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -93,6 +97,8 @@ export class Runtime implements SpaceControl {
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly busy = new Set<string>();
   private stopped = true;
+  /** Serialises every inbox pass of every InboxLoop instance (the loop is recreated when the spaces change). */
+  private inboxChain: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly opts: RuntimeOptions) {
     this.scheduler = opts.scheduler ?? realScheduler;
@@ -164,6 +170,12 @@ export class Runtime implements SpaceControl {
       this.busy.add(name);
       void this.track(fn).finally(() => this.busy.delete(name));
     };
+  }
+
+  private inboxSerial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.inboxChain.then(fn, fn);
+    this.inboxChain = run.catch(() => undefined);
+    return run;
   }
 
   private async drain(): Promise<void> {
@@ -285,7 +297,7 @@ ${token}` : '';
       };
     }
     await this.syncSpaces();
-    for (const entry of this.entries.values()) await this.evaluateLease(entry);
+    await this.evaluateAll();
     for (const entry of this.entries.values()) if (!entry.held) await this.syncOne(entry);
   }
 
@@ -380,7 +392,7 @@ ${token}` : '';
       languageReady: makeLanguageGate({ jobs: this.jobs, store, client, now: () => this.now().toJSDate() }),
       optOutLine: (spaceKey, lang) => readOptOut(client, spaceKey, lang),
     });
-    return { space, lease, send, held: false, ready: false, sendTimer: undefined };
+    return { space, lease, send, held: false, ready: false, sendTimer: undefined, sending: undefined, handedOver: false };
   }
 
   private buildInbox(): InboxLoop {
@@ -452,24 +464,39 @@ ${token}` : '';
    * A lease of another PC is never taken here: that is `takeLease`, an explicit decision.
    */
   private async evaluateLease(entry: SpaceEntry): Promise<void> {
+    if (await this.checkLease(entry)) await this.activate(entry);
+  }
+
+  /** Renews or takes the lease for every space first; only then activates the newly held ones, one after the other. */
+  private async evaluateAll(): Promise<void> {
+    const toActivate: SpaceEntry[] = [];
+    for (const entry of this.entries.values()) if (await this.checkLease(entry)) toActivate.push(entry);
+    for (const entry of toActivate) await this.activate(entry);
+  }
+
+  /** True when the lease was just gained and the space needs its activation. */
+  private async checkLease(entry: SpaceEntry): Promise<boolean> {
     const key = entry.space.cfg.spaceKey;
     if (!this.localMailbox(entry.space.cfg.mailbox)) {
       this.release(entry);
-      return;
+      return false;
     }
     try {
       const holder = await entry.lease.holder();
       let held = false;
-      if (holder?.machineId === this.opts.machine.id) held = await entry.lease.renew(this.now());
-      else if (holder === null) held = await entry.lease.tryAcquire(this.now());
+      if (holder?.machineId === this.opts.machine.id) {
+        entry.handedOver = false;
+        held = await entry.lease.renew(this.now());
+      } else if (holder === null && !entry.handedOver) held = await entry.lease.tryAcquire(this.now());
       if (!held) {
         this.release(entry);
-        return;
+        return false;
       }
-      if (!entry.held) await this.activate(entry);
+      return !entry.held;
     } catch (err) {
       // Jira unreachable: keep the current state. The send loop checks the lease before every send anyway.
       this.warn(`lease of ${key} not checked: ${message(err)}`);
+      return false;
     }
   }
 
@@ -489,6 +516,8 @@ ${token}` : '';
     const key = cfg().spaceKey;
     entry.held = true;
     entry.ready = false;
+    // A lease flap must not flag a send still in flight as "not confirmed".
+    await entry.sending?.catch(() => undefined);
     try {
       const touched = await recoverClaims(client, cfg(), this.opts.db, this.now());
       if (touched.length > 0) this.warn(`${key}: ${touched.length} interrupted send(s) need a look: ${touched.join(', ')}`);
@@ -497,7 +526,7 @@ ${token}` : '';
     }
     await this.syncOne(entry);
     try {
-      const result = await this.inbox?.runOnce();
+      const result = await this.inboxSerial(async () => this.inbox?.runOnce());
       for (const w of result?.warnings ?? []) this.warn(w);
     } catch (err) {
       this.warn(`${key}: first inbox pass failed: ${message(err)}`);
@@ -532,15 +561,21 @@ ${token}` : '';
   }
 
   private async sendTick(entry: SpaceEntry): Promise<void> {
-    const result = await entry.send.tick(this.now());
-    for (const sent of result.sent) this.healthLoop.onSendOrBounce(sent.mailbox);
-    for (const w of result.warnings) this.warn(w);
+    const run = entry.send.tick(this.now());
+    entry.sending = run;
+    try {
+      const result = await run;
+      for (const sent of result.sent) this.healthLoop.onSendOrBounce(sent.mailbox);
+      for (const w of result.warnings) this.warn(w);
+    } finally {
+      if (entry.sending === run) entry.sending = undefined;
+    }
   }
 
   // ------------------------------------------------------------ timers
 
   private async renewAll(): Promise<void> {
-    for (const entry of this.entries.values()) await this.evaluateLease(entry);
+    await this.evaluateAll();
   }
 
   /** The configuration is read again before every inbox pass: the mode and limits may have changed on another PC. */
@@ -552,7 +587,7 @@ ${token}` : '';
         this.warn(`configuration of ${entry.space.cfg.spaceKey} not refreshed: ${message(err)}`);
       }
     }
-    const result = await this.inbox?.tick();
+    const result = await this.inboxSerial(async () => this.inbox?.tick());
     for (const w of result?.warnings ?? []) this.warn(w);
   }
 
@@ -585,9 +620,26 @@ ${token}` : '';
     if (!this.localMailbox(entry.space.cfg.mailbox)) {
       throw new HttpError(409, 'mailbox-not-local', `La casella ${entry.space.cfg.mailbox} non è configurata su questo PC`);
     }
+    entry.handedOver = false;
     const ok = await entry.lease.tryAcquire(this.now());
     if (ok) await this.track(() => this.evaluateLease(entry));
     return { ok, state: await this.state(spaceKey) };
+  }
+
+  /** Hands the sending over (to `target`, or to whoever takes it next): stops sending here first. */
+  async releaseLease(
+    spaceKey: string,
+    target?: { machineId: string; machineName?: string },
+  ): Promise<{ ok: boolean; state: SpaceState }> {
+    const entry = this.entries.get(spaceKey);
+    const before = await this.state(spaceKey);
+    if (!entry || !before.heldByThisPc) return { ok: false, state: before };
+    entry.handedOver = true;
+    this.release(entry);
+    await entry.sending?.catch(() => undefined);
+    if (target) await entry.lease.handOver(target.machineId, target.machineName ?? '');
+    else await entry.lease.release();
+    return { ok: true, state: await this.state(spaceKey) };
   }
 
   private setPaused(spaceKey: string, paused: boolean): void {

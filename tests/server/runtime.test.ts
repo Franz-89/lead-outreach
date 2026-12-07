@@ -48,6 +48,8 @@ interface Rig {
   warnings: string[];
   settings: { current: LocalSettings };
   requests: string[];
+  /** When set, every IMAP connect waits for it (to hold an inbox pass open). */
+  gate: { current: Promise<void> | undefined };
 }
 
 function rig(opts: { holder?: { machineId: string; machineName: string; expiresAt: string; acquiredAt: string } | null; extra?: Partial<RuntimeOptions> } = {}): Rig {
@@ -68,6 +70,7 @@ function rig(opts: { holder?: { machineId: string; machineName: string; expiresA
   const secrets = new MemorySecretStore();
   void secrets.set('jira-token', 'tok');
   void secrets.set(`mailbox:${MAILBOX}`, 'pw');
+  const gate: Rig['gate'] = { current: undefined };
   const scheduler = new FakeScheduler(log);
   const warnings: string[] = [];
   const runtime = new Runtime({
@@ -81,7 +84,10 @@ function rig(opts: { holder?: { machineId: string; machineName: string; expiresA
     makeJiraClient: (b, e, t) => new JiraClient(b, e, t),
     makeImap: () =>
       ({
-        connect: async () => void log.push('imap.connect'),
+        connect: async () => {
+          log.push('imap.connect');
+          await gate.current;
+        },
         close: async () => undefined,
         uidValidity: async () => '1',
         async *fetchSince() {
@@ -97,7 +103,7 @@ function rig(opts: { holder?: { machineId: string; machineName: string; expiresA
     onError: (e) => warnings.push(`ERROR ${e instanceof Error ? e.message : String(e)}`),
     ...opts.extra,
   });
-  return { runtime, fake, scheduler, log, warnings, settings, requests };
+  return { runtime, fake, scheduler, log, warnings, settings, requests, gate };
 }
 
 /** A lead the app died in the middle of sending, with a thread id so the inbox pass has work to look at. */
@@ -240,6 +246,163 @@ describe('Runtime', () => {
     await r.runtime.idle();
     expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
     expect(() => r.runtime.apiDeps().jira()).toThrow(/Jira/);
+    await r.runtime.stop();
+  });
+});
+
+const setHolder = (fake: Fake, holder: unknown): void => {
+  const config = fake.issues.find((i) => i.labels.includes('lead-outreach-config') && i.project === 'LO')!;
+  if (holder === null) config.properties.delete('lead-outreach.lease');
+  else config.properties.set('lead-outreach.lease', holder);
+};
+const foreign = { machineId: 'other', machineName: 'altro', expiresAt: FUTURE, acquiredAt: '2026-12-01T00:00:00.000Z' };
+
+describe('Runtime lease changes', () => {
+  it('losing the lease at renewal stops the send timer; regaining it re-runs recovery, the inbox pass and only then sends', async () => {
+    const r = rig();
+    stuckLead(r.fake);
+    await r.runtime.start();
+    await r.runtime.idle();
+    const first = r.scheduler.active(SEND_INTERVAL_MS)[0]!;
+    expect(first).toBeDefined();
+
+    setHolder(r.fake, foreign);
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(first.cleared).toBe(true);
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    expect((await r.runtime.state('LO')).heldByThisPc).toBe(false);
+
+    const second = stuckLead(r.fake);
+    setHolder(r.fake, null);
+    r.log.length = 0;
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(statusOf(r.fake, second)).toBe('richiede attenzione'); // recovery ran again
+    expect(r.log.filter((e) => e === 'imap.connect' || e === `timer:${SEND_INTERVAL_MS}`)).toEqual(['imap.connect', `timer:${SEND_INTERVAL_MS}`]);
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
+    await r.runtime.stop();
+  });
+
+  it('a space whose mailbox is not on this PC is never auto-taken; an explicit take answers mailbox-not-local', async () => {
+    const r = rig();
+    r.settings.current = { ...r.settings.current, mailboxes: [] };
+    await r.runtime.start();
+    await r.runtime.idle();
+    expect(r.fake.find('LO-1')!.properties.has('lead-outreach.lease')).toBe(false);
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    await expect(r.runtime.takeLease('LO')).rejects.toMatchObject({ status: 409, code: 'mailbox-not-local' });
+    expect(r.fake.find('LO-1')!.properties.has('lead-outreach.lease')).toBe(false);
+    await r.runtime.stop();
+  });
+
+  it('releaseLease stops sending, waits for a send tick in flight, then hands over; it is not taken back automatically', async () => {
+    const r = rig();
+    await r.runtime.start();
+    await r.runtime.idle();
+    // Hold a send tick open by making the lease check inside the tick slow.
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const real = r.fake.find('LO-1')!;
+    // Stand in for a send tick that is still running (a real one only gets this far inside the send window).
+    const entries = (r.runtime as unknown as { entries: Map<string, { sending: Promise<void> | undefined }> }).entries;
+    entries.get('LO')!.sending = held;
+    let released = false;
+    const done = r.runtime.releaseLease('LO').then((x) => ((released = true), x));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(released).toBe(false); // waiting for the tick
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    finish();
+    const res = await done;
+    expect(res.ok).toBe(true);
+    expect(real.properties.has('lead-outreach.lease')).toBe(false);
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    expect(real.properties.has('lead-outreach.lease')).toBe(false); // not auto re-taken
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);
+    expect((await r.runtime.takeLease('LO')).ok).toBe(true); // explicit take works
+    expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(1);
+    await r.runtime.stop();
+  });
+
+  it('releaseLease to a target PC writes the handover; a PC that is not the holder gets ok:false', async () => {
+    const r = rig();
+    await r.runtime.start();
+    await r.runtime.idle();
+    expect((await r.runtime.releaseLease('LO', { machineId: 'm2', machineName: 'pc2' })).ok).toBe(true);
+    expect(r.fake.find('LO-1')!.properties.get('lead-outreach.lease')).toMatchObject({ machineId: 'm2', machineName: 'pc2' });
+    expect((await r.runtime.releaseLease('LO')).ok).toBe(false);
+    await r.runtime.stop();
+  });
+
+  it('renews every space before activating a newly held one', async () => {
+    const r = rig();
+    const x = r.fake.addIssue('XX', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
+    x.properties.set('lead-outreach.config', testConfig({ spaceKey: 'XX' }));
+    await r.runtime.start();
+    await r.runtime.idle();
+    // Lose both, then regain: LO activation blocks on the inbox pass, XX must already be renewed.
+    setHolder(r.fake, null);
+    x.properties.delete('lead-outreach.lease');
+    stuckLead(r.fake);
+    r.requests.length = 0;
+    let open!: () => void;
+    r.gate.current = new Promise<void>((resolve) => (open = resolve));
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const leasePuts = r.requests.filter((q) => q.startsWith('PUT') && q.includes('/properties/lead-outreach.lease'));
+    expect(leasePuts).toHaveLength(2); // both spaces got their lease while the first activation is still waiting
+    open();
+    await r.runtime.idle();
+    await r.runtime.stop();
+  });
+
+  it('inbox passes never overlap, even when the loop is recreated while one is in flight', async () => {
+    const r = rig();
+    stuckLead(r.fake);
+    await r.runtime.start();
+    await r.runtime.idle();
+    r.log.length = 0;
+    let open!: () => void;
+    r.gate.current = new Promise<void>((resolve) => (open = resolve));
+    r.scheduler.active(INBOX_INTERVAL_MS)[0]!.fn(); // pass 1, blocked inside connect
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(r.log.filter((e) => e === 'imap.connect')).toHaveLength(1);
+
+    // A second configured space appears: the loop is recreated and the new space activates (its own pass).
+    const x = r.fake.addIssue('XX', '[Lead Outreach] Configurazione', ['lead-outreach-config']);
+    x.properties.set('lead-outreach.config', testConfig({ spaceKey: 'XX' }));
+    const reloading = r.runtime.reload();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(r.log.filter((e) => e === 'imap.connect')).toHaveLength(1); // pass 2 has not started
+
+    r.gate.current = undefined;
+    open();
+    await reloading;
+    await r.runtime.idle();
+    expect(r.log.filter((e) => e === 'imap.connect').length).toBeGreaterThanOrEqual(2);
+    await r.runtime.stop();
+  });
+
+  it('re-activation waits for a send tick in flight before recovery, so that send is not flagged as unconfirmed', async () => {
+    const r = rig();
+    await r.runtime.start();
+    await r.runtime.idle();
+    const key = stuckLead(r.fake); // looks exactly like a send in flight
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const entries = (r.runtime as unknown as { entries: Map<string, { sending: Promise<void> | undefined }> }).entries;
+    entries.get('LO')!.sending = held;
+    setHolder(r.fake, foreign);
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await r.runtime.idle();
+    setHolder(r.fake, null);
+    r.scheduler.active(RENEW_INTERVAL_MS)[0]!.fn();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(statusOf(r.fake, key)).toBe('invio in corso'); // recovery has not run yet
+    finish();
+    await r.runtime.idle();
+    expect(statusOf(r.fake, key)).toBe('richiede attenzione');
     await r.runtime.stop();
   });
 });

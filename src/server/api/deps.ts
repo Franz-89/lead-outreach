@@ -48,6 +48,8 @@ export interface SpaceControl {
   state(spaceKey: string): Promise<SpaceState>;
   /** Tries to take over the sending lease (only allowed by the lease rules). */
   takeLease(spaceKey: string): Promise<{ ok: boolean; state: SpaceState }>;
+  /** Hands the lease over (holder only): stops sending, waits for a send in flight, then writes the handover. */
+  releaseLease(spaceKey: string, target?: { machineId: string; machineName?: string }): Promise<{ ok: boolean; state: SpaceState }>;
   pause(spaceKey: string): Promise<void>;
   resume(spaceKey: string): Promise<void>;
   /** Re-reads the shared configuration of a space after the API changed it. */

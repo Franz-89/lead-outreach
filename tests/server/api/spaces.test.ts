@@ -69,6 +69,27 @@ describe('space routes', () => {
     expect(res.json.message).toContain('altro-pc');
   });
 
+  it('lease/release: the holder hands over (optionally to a PC); another PC gets 409', async () => {
+    const h = await makeHarness();
+    expect((await h.inject('POST', '/api/spaces/LO/lease/release')).status).toBe(200);
+    expect((await h.inject('POST', '/api/spaces/LO/lease/release', { toMachineId: 'm2', toMachineName: 'pc2' })).status).toBe(200);
+    expect(h.runtime.calls).toEqual(['release LO', 'release LO to m2']);
+    expect((await h.inject('POST', '/api/spaces/LO/lease/release', { nope: 1 })).status).toBe(400);
+    h.runtimeState.current = { lease: null, heldByThisPc: false, paused: false };
+    const res = await h.inject('POST', '/api/spaces/LO/lease/release');
+    expect(res.status).toBe(409);
+    expect(res.json.error).toBe('not-lease-holder');
+  });
+
+  it('PUT rejects dailyCap above hardCap, also when only one of them changes', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { limits: { dailyCap: 30, hardCap: 25 } })).status).toBe(400);
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { limits: { dailyCap: 41 } })).status).toBe(400);
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { limits: { hardCap: 10 } })).status).toBe(400); // default dailyCap is 20
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { limits: { dailyCap: 10, hardCap: 10 } })).status).toBe(200);
+  });
+
   it('pause and resume go to the runtime', async () => {
     const h = await makeHarness();
     expect((await h.inject('POST', '/api/spaces/LO/pause')).json).toEqual({ paused: true });

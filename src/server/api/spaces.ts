@@ -27,6 +27,14 @@ const configPatch = z.strictObject({
   fieldMap: fieldMapSchema.partial().optional(),
 });
 
+/** Optional target of the hand-over; without it the lease is simply released for any PC to take. */
+const releaseBody = z.strictObject({ toMachineId: z.string().min(1).optional(), toMachineName: z.string().optional() });
+
+const checkedConfig = spaceConfigSchema.refine((c) => c.limits.dailyCap <= c.limits.hardCap, {
+  path: ['limits', 'dailyCap'],
+  message: 'dailyCap must not exceed hardCap',
+});
+
 const defined = <T extends object>(o: T | undefined): Partial<T> =>
   Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined)) as Partial<T>;
 
@@ -75,7 +83,7 @@ export const spaceRoutes =
       const client = deps.jira();
       const current = await requireConfig(client, key);
       const { limits, fieldMap, ...top } = patch;
-      const next = spaceConfigSchema.parse({
+      const next = checkedConfig.parse({
         ...current,
         ...defined(top),
         spaceKey: key,
@@ -100,6 +108,14 @@ export const spaceRoutes =
             : 'Impossibile prendere l’incarico: lo spazio non è configurato.',
         );
       }
+      return { ok: true, state };
+    });
+
+    app.post('/spaces/:key/lease/release', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const target = parse(releaseBody, req.body ?? {});
+      const { ok, state } = await deps.runtime.releaseLease(key, target.toMachineId ? { machineId: target.toMachineId, machineName: target.toMachineName } : undefined);
+      if (!ok) throw new HttpError(409, 'not-lease-holder', 'Questo PC non ha l�incarico di questo spazio');
       return { ok: true, state };
     });
 

@@ -22,6 +22,15 @@ function keysOf(value: unknown, out: string[] = []): string[] {
 }
 
 describe('no secret ever leaves through the API', () => {
+  it('a malformed JSON body to setup/mailboxes echoes nothing of it', async () => {
+    const h = await makeHarness();
+    for (const payload of ['{"password":"x', '{"password":"pw-never-echo-0451",', 'password=pw-never-echo-0451']) {
+      const res = await h.app.inject({ method: 'POST', url: '/api/setup/mailboxes', headers: { 'content-type': 'application/json' }, payload });
+      expect(res.statusCode).toBe(400);
+      expect(res.body).not.toMatch(/pw-never|password|"x/);
+    }
+  });
+
   it('walks every route: no response has a password key or contains a password or token value', async () => {
     const h = await makeHarness();
     h.seedSpace();
