@@ -525,7 +525,7 @@
 
     All'avvio `InboxLoop` gira una volta completa prima del primo `SendLoop.tick`.
 
-- [ ] **Passo 1:** test di `decide` su ogni riga della tabella. Inoltre:
+- [x] **Passo 1:** test di `decide` su ogni riga della tabella. Inoltre:
   - `richiede_persona` con `autoMode: true` dà `sendNow === false`;
   - `interessato` con `keywordHit` e `autoMode: true` dà `sendNow === false` e `status` `da approvare`;
   - lingua senza parole chiave con `autoMode` dà `sendNow === false`.
@@ -538,9 +538,9 @@
   - la stessa email consegnata due volte viene elaborata una volta;
   - una risposta in tedesco a un'email italiana viene analizzata con `language` = `de`
 - [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: reply analysis, decision rules and inbox loop`
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: reply analysis, decision rules and inbox loop`
 
 ## Fase 7 — Salute antispam
 

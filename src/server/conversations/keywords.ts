@@ -10,7 +10,7 @@ import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.j
 export const BASE_KEYWORDS: { it: string[]; en: string[] } = {
   it: [
     // call / meeting / appointment
-    'chiamare', 'chiamarmi', 'chiamami', 'richiamare', 'richiamarmi', 'telefono', 'telefonata', 'telefonare',
+    'chiamare', 'chiamata', 'chiamarmi', 'chiamami', 'richiamare', 'richiamarmi', 'telefono', 'telefonata', 'telefonare',
     'numero di cellulare', 'incontro', 'incontrarci', 'appuntamento', 'colloquio', 'riunione', 'videochiamata',
     'call', 'meeting', 'fissare', 'disponibilità', 'passare da noi', 'venire a trovarci',
     // price / contract / negotiation
@@ -40,6 +40,30 @@ export const BASE_KEYWORDS: { it: string[]; en: string[] } = {
     'stop', 'spam',
   ],
 };
+
+/** Lowercase, accents removed, every run of non-alphanumeric characters collapsed to one space. */
+function normalizeForMatch(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/**
+ * True when `text` contains one of the keywords as a whole word (or whole phrase), ignoring case and
+ * accents. `source` is a language code (built-in it/en lists) or an explicit list, e.g. the one read
+ * with `readKeywords` for languages that have a translated list.
+ */
+export function keywordHit(text: string, source: string | readonly string[]): boolean {
+  const list = typeof source === 'string' ? (source === 'it' || source === 'en' ? BASE_KEYWORDS[source] : []) : source;
+  const haystack = ` ${normalizeForMatch(text)} `;
+  return list.some((keyword) => {
+    const needle = normalizeForMatch(keyword);
+    return needle !== '' && haystack.includes(` ${needle} `);
+  });
+}
 
 const keywordsProperty = (lang: string): string => `lead-outreach.keywords.${lang}`;
 

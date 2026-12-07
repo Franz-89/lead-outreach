@@ -88,3 +88,10 @@ export const jobs = sqliteTable('jobs', {
   error: text('error'),
   updatedAt: text('updated_at').notNull(),
 });
+
+/** Inbox progress per mailbox: the highest INBOX uid already processed and the UIDVALIDITY it belongs to. */
+export const mailboxState = sqliteTable('mailbox_state', {
+  mailbox: text('mailbox').primaryKey(),
+  lastUid: integer('last_uid').notNull().default(0),
+  uidValidity: text('uid_validity'),
+});

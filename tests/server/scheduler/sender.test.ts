@@ -124,6 +124,7 @@ interface Harness {
   leaseHolder: { current: string | null };
   exclusions: Exclusion[];
   drafts: ApprovedDraft[];
+  markSent: ReturnType<typeof vi.fn>;
   languageReady: ReturnType<typeof vi.fn>;
   loop: SendLoop;
   leads: Lead[];
@@ -166,6 +167,7 @@ function harness(opts: Options = {}): Harness {
   const blocked = new Set<string>();
   const exclusions: Exclusion[] = [];
   const drafts: ApprovedDraft[] = [];
+  const markSent = vi.fn(async () => undefined);
   const languageReady = vi.fn(async () => true);
   const mx = opts.mx ?? 'ok';
   const templates = { pick: (kind: TemplateKind): Template[] => [template(kind, 1), template(kind, 2), template(kind, 3)] };
@@ -193,12 +195,12 @@ function harness(opts: Options = {}): Harness {
       list: async (_space, _lang, kind) => templates.pick(kind),
     },
     readExclusions: async () => exclusions,
-    drafts: { listApproved: async () => drafts },
+    drafts: { listApproved: async () => drafts, markSent },
     languageReady,
     rng: () => 0, // minimum gap: 90 s
   };
   const loop = new SendLoop(deps);
-  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, languageReady, loop, leads: [], templates, cfgs };
+  return { jira, db, smtp, appendToSent, blocked, leaseHolder, exclusions, drafts, markSent, languageReady, loop, leads: [], templates, cfgs };
 }
 
 /** Registers the lead in Jira + cache and queues it. */
@@ -298,6 +300,37 @@ ${optOut}`)).toBe(true);
     expect(order).toEqual(['reply', 'followup1', 'first']);
     expect(h.jira.status('LO-3')).toBe('in conversazione');
     expect(h.jira.status('LO-2')).toBe('follow-up 1');
+  });
+
+  it('clears the draft source after a reply is sent, and a failure there only warns', async () => {
+    const h = harness();
+    h.jira.addLead('LO-3', 'reply@c.example', 'da approvare');
+    const draft: ApprovedDraft = {
+      id: 'd1',
+      spaceKey: 'LO',
+      issueKey: 'LO-3',
+      mailbox: 'sales@acme.example',
+      subject: 'Re: Offerta',
+      body: 'Grazie della risposta.',
+      inReplyTo: '<abc@c.example>',
+      references: [],
+    };
+    h.drafts.push(draft);
+    h.db.insert(leadsCache).values({ issueKey: 'LO-3', spaceKey: 'LO', email: 'reply@c.example', updatedAt: 'x' }).run();
+    rebuildQueue(h.db, [], T0, h.drafts);
+    h.markSent.mockRejectedValueOnce(new Error('jira down'));
+    const r = await h.loop.tick(T0);
+    expect(r.sent).toHaveLength(1);
+    expect(h.markSent).toHaveBeenCalledWith(expect.objectContaining({ issueKey: 'LO-3' }), r.sent[0]!.messageId);
+    expect(r.warnings.some((w) => w.includes('clearing the sent draft failed'))).toBe(true);
+    expect(h.jira.status('LO-3')).toBe('in conversazione');
+  });
+
+  it('does not call markSent for first contacts', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'first@a.example', 'da contattare');
+    await h.loop.tick(T0);
+    expect(h.markSent).not.toHaveBeenCalled();
   });
 
   it('follow-up 2 schedules the close at +5 business days, and the close sends nothing', async () => {

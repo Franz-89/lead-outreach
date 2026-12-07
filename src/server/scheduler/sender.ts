@@ -564,6 +564,13 @@ export class SendLoop {
     } catch (err) {
       result.warnings.push(`${lead.issueKey}: status update failed, retried on the next tick: ${message(err)}`);
     }
+    if (kind === 'reply') {
+      try {
+        await this.deps.drafts?.markSent?.(item.payload as unknown as ApprovedDraft, messageId);
+      } catch (err) {
+        result.warnings.push(`${lead.issueKey}: clearing the sent draft failed: ${message(err)}`);
+      }
+    }
     return 'sent';
   }
 

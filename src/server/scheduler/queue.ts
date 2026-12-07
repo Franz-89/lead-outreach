@@ -36,6 +36,8 @@ export interface ApprovedDraft {
 
 export interface DraftSource {
   listApproved(spaceKey: string): Promise<ApprovedDraft[]>;
+  /** Called, best effort, after the reply of `draft` was sent with `messageId`: clears the stored draft. */
+  markSent?(draft: ApprovedDraft, messageId: string): Promise<void>;
 }
 
 /** Default source: no drafts (implemented by Task 6.3). */

@@ -51,6 +51,18 @@ export class ImapMailbox {
     if (client?.usable) await client.logout();
   }
 
+  /** UIDVALIDITY of the INBOX. When it changes, the uids seen so far are meaningless. */
+  async uidValidity(): Promise<string | undefined> {
+    const client = this.requireClient();
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const box = client.mailbox;
+      return box && box.uidValidity !== undefined ? String(box.uidValidity) : undefined;
+    } finally {
+      lock.release();
+    }
+  }
+
   /**
    * Messages in INBOX with uid greater than `uid`, in uid order. The INBOX lock is released before anything
    * is yielded, so callers may append or delete while iterating. Messages over 10 MB are skipped.

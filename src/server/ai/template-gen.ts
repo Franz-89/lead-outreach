@@ -65,7 +65,7 @@ export function keywordsJob(spaceKey: string, toLang: string): Job {
 
 const promptCache = new Map<string, string>();
 
-function loadPrompt(name: string): string {
+export function loadPrompt(name: string): string {
   const cached = promptCache.get(name);
   if (cached) return cached;
   // src/server/ai/prompts (tsx, vitest) or, for the compiled build, the same folder in the source tree.
@@ -86,7 +86,7 @@ function loadPrompt(name: string): string {
 }
 
 /** Single-pass `{{NAME}}` substitution: substituted text is never re-scanned for placeholders. */
-function fill(template: string, values: Record<string, string>): string {
+export function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (_m, name: string) => values[name] ?? '');
 }
 
@@ -95,7 +95,7 @@ function sanitize(text: string, tag: string): string {
   return text.replace(new RegExp(`</?\\s*${tag}\\s*>`, 'gi'), '');
 }
 
-function languageName(code: string): string {
+export function languageName(code: string): string {
   return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
 }
 
