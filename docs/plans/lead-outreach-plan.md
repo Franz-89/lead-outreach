@@ -166,15 +166,15 @@
   - `readChunked<T>(client, issueKey, baseKey): Promise<T[]>` e `writeChunked<T>(client, issueKey, baseKey, items: T[], perChunk = 20)`: proprietà `{baseKey}.0..n` più `{baseKey}.meta` con `{ chunks: n }`; rimuove i blocchi in eccesso
   - `ExclusionList`: `readExclusions` / `addExclusion(client, spaceKey, { address; reason: 'unsubscribe'|'bounce'|'manual'; at })`, salvata con `writeChunked` in `lead-outreach.exclusions`
 
-- [ ] **Passo 1:** test (msw, finto Jira in memoria):
+- [x] **Passo 1:** test (msw, finto Jira in memoria):
   - `writeChunked` di 45 elementi produce 3 blocchi e `meta.chunks === 3`;
   - riscrivendo 10 elementi resta 1 blocco e i blocchi `.1` e `.2` vengono cancellati;
   - `readSpaceConfig` su un'issue senza proprietà restituisce `null`;
   - i valori predefiniti di `limits` corrispondono ai vincoli globali
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: store shared space config in jira properties`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: store shared space config in jira properties`
 
 ### Task 2.3: Preparazione dello spazio (campi personalizzati)
 
