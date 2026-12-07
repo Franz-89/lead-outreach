@@ -38,7 +38,7 @@ export const inboundLog = sqliteTable('inbound_log', {
   messageId: text('message_id').notNull().unique(),
   issueKey: text('issue_key'),
   kind: text('kind', {
-    enum: ['reply', 'bounce', 'autoreply', 'unsubscribe', 'ignored'],
+    enum: ['reply', 'bounce', 'autoreply', 'unsubscribe', 'ignored', 'failed'],
   }).notNull(),
   receivedAt: text('received_at').notNull(),
   processedAt: text('processed_at').notNull(),

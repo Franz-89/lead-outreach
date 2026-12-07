@@ -17,6 +17,10 @@ export interface DecideContext {
   keywordHit: boolean;
   /** The safety keyword list of the reply language is ready. */
   keywordsAvailable: boolean;
+  /** The draft passed the content checks (no link, short, no spam wording, no keyword). Default true. */
+  draftOk?: boolean;
+  /** The reply is long enough or asks something, so it is not a bare "thanks". Default true. */
+  substantive?: boolean;
 }
 
 /**
@@ -32,7 +36,8 @@ export function decide(analysis: ReplyAnalysis | Error, ctx: DecideContext): Dec
     case 'domanda': {
       const draft = analysis.bozza?.trim();
       if (!draft) return { status: 'richiede attenzione', sendNow: false, exclude: false };
-      const sendNow = ctx.autoMode && !ctx.keywordHit && ctx.keywordsAvailable;
+      const sendNow =
+        ctx.autoMode && !ctx.keywordHit && ctx.keywordsAvailable && (ctx.draftOk ?? true) && (ctx.substantive ?? true);
       return { status: sendNow ? 'in conversazione' : 'da approvare', draft, sendNow, exclude: false };
     }
     case 'non_interessato':

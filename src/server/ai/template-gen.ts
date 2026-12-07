@@ -163,6 +163,15 @@ export function placeholderNames(text: string): string[] | null {
 const SPAM_PHRASES =
   /gratis|gratuit|kostenlos|for free|free of charge|free trial|free quote|imperdibil|guaranteed|garanzia al 100|100\s?%|risk[- ]free|act now|limited time|\burgent|urgente|click here|clicca qui|\bwinner\b|earn money|!!/i;
 
+/** Wording that gets mail flagged as spam (links, spam phrases, shouting); null when the text is clean. */
+export function contentProblem(text: string): string | null {
+  if (/https?:\/\/|www\.|\b[\w-]+\.(com|it|net|org|eu)\b/i.test(text)) return 'link';
+  if (SPAM_PHRASES.test(text)) return 'spam phrase';
+  if ((text.match(/!/g) ?? []).length > 1) return 'exclamation marks';
+  if (/\p{Lu}{4,}/u.test(text.replace(/\{[^{}]*\}/g, ''))) return 'all caps';
+  return null;
+}
+
 /** Reason a variant must be discarded, or null when it is acceptable. */
 export function rejectReason(
   v: { subject: string; body: string },
@@ -176,12 +185,7 @@ export function rejectReason(
   if (!/\{firma(\|[^{}]*)?\}/.test(body)) return 'missing {firma}';
   const words = body.split(/\s+/).length;
   if (words < range.min || words > range.max) return 'word count';
-  const text = `${subject}\n${body}`;
-  if (/https?:\/\/|www\.|\b[\w-]+\.(com|it|net|org|eu)\b/i.test(text)) return 'link';
-  if (SPAM_PHRASES.test(text)) return 'spam phrase';
-  if ((text.match(/!/g) ?? []).length > 1) return 'exclamation marks';
-  if (/\p{Lu}{4,}/u.test(text.replace(/\{[^{}]*\}/g, ''))) return 'all caps';
-  return null;
+  return contentProblem(`${subject}\n${body}`);
 }
 
 function trigrams(text: string): Set<string> {

@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import { simpleParser } from 'mailparser';
+import { ZodError } from 'zod';
 import { analyzeReply, type ReplyAnalysis } from '../ai/reply-analysis.js';
 import type { AiLike } from '../ai/template-gen.js';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
-import { inboundLog, mailboxState, queue, sendLog } from '../db/schema.js';
+import { inboundLog, leadsCache, mailboxState, queue, sendLog } from '../db/schema.js';
 import { adfToText, findPanelMarker } from '../jira/adf.js';
 import { logActivity } from '../jira/activity.js';
-import type { JiraClient } from '../jira/client.js';
+import { JiraError, type JiraClient } from '../jira/client.js';
 import { parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { addExclusion, type SpaceConfig } from '../jira/space-config.js';
 import { composeEmail } from '../mail/compose.js';
@@ -19,16 +20,22 @@ import { addBusinessDays, SCHEDULE_ZONE } from '../scheduler/calendar.js';
 import { UNSUBSCRIBE_SUBJECT, type SpaceRuntime } from '../scheduler/sender.js';
 import { resolveLanguage } from '../templates/language.js';
 import { decide } from './decide.js';
-import { discardDraft, replySubject, saveDraft } from './drafts.js';
-import { keywordHit, readKeywords } from './keywords.js';
+import { draftProblem, isSubstantive } from './draft-check.js';
+import { discardDraft, MAX_BODY_CHARS, replySubject, saveDraft } from './drafts.js';
+import { BASE_KEYWORDS, keywordHit, readKeywords } from './keywords.js';
 import { detectReplyLanguage } from './reply-language.js';
 
 export const INBOX_INTERVAL_MS = 5 * 60 * 1000;
-/** A message whose processing keeps failing (e.g. the issue was deleted) is given up after this many tries. */
+/** A message that fails with a permanent error (e.g. the issue was deleted) is flagged after this many tries. */
 const MAX_ATTEMPTS = 3;
 const MAX_OUR_TEXTS = 3;
 /** Statuses in which a lead waits for a scheduled follow-up; only these have a `nextSendAt` worth moving. */
 const WAITING: readonly OutreachStatus[] = ['primo contatto inviato', 'follow-up 1', 'follow-up 2'];
+/**
+ * A reply already logged in Jira is only processed again in these statuses (a crash before the lead moved on).
+ * In any other status another PC (or an earlier pass) already handled it.
+ */
+const REPROCESS_OK: readonly OutreachStatus[] = [...WAITING, 'nessuna risposta', 'in conversazione'];
 
 export interface InboxImap extends Pick<ImapMailbox, 'fetchSince' | 'appendToDrafts' | 'deleteDraft'> {
   connect?(): Promise<void>;
@@ -72,6 +79,23 @@ export interface InboxTickResult {
 }
 
 type LogKind = (typeof inboundLog.$inferSelect)['kind'];
+type Outcome = 'done' | 'retry' | 'skipped';
+
+/** The lead a message belongs to, found through our send log or the thread ids cached from Jira. */
+interface Origin {
+  issueKey: string;
+  spaceKey: string;
+  recipient: string;
+}
+
+/** Errors that will not go away by themselves. Network, 5xx, auth and rate-limit errors are transient. */
+function isPermanent(err: unknown): boolean {
+  if (err instanceof ZodError) return true;
+  if (err instanceof JiraError && err.status !== undefined) {
+    return err.status >= 400 && err.status < 500 && ![401, 403, 408, 429].includes(err.status);
+  }
+  return false;
+}
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const ID_PATTERN = /<[^<>\s]+>/g;
@@ -210,8 +234,21 @@ export class InboxLoop {
   private async processMailbox(ctx: Context): Promise<void> {
     const { db } = this.deps;
     const { mb, address } = ctx;
-    // Nothing can be a reply to us until we have sent something from this mailbox.
-    if (!db.select({ id: sendLog.id }).from(sendLog).where(eq(sendLog.mailbox, address)).limit(1).get()) return;
+    // Nothing can be a reply to us unless this mailbox sent something (here, or on another PC that
+    // wrote the thread ids to the leads).
+    const sentHere = db.select({ id: sendLog.id }).from(sendLog).where(eq(sendLog.mailbox, address)).limit(1).get();
+    const cached = db
+      .select({ k: leadsCache.issueKey })
+      .from(leadsCache)
+      .where(
+        and(
+          inArray(leadsCache.spaceKey, [...ctx.held]),
+          sql`coalesce(json_array_length(${leadsCache.threadMessageIds}), 0) > 0`,
+        ),
+      )
+      .limit(1)
+      .get();
+    if (!sentHere && !cached) return;
 
     await mb.imap.connect?.();
     try {
@@ -224,20 +261,34 @@ export class InboxLoop {
       }
       if (validity !== null && (state?.uidValidity ?? null) !== validity) this.saveState(address, lastUid, validity);
 
+      // The cursor never moves past a message skipped for lease reasons: it is read again next pass.
+      let skipped = false;
       for await (const msg of mb.imap.fetchSince(lastUid)) {
-        const done = await this.handle(ctx, msg.uid, msg.raw);
-        if (!done) break; // retry from this message on the next pass, order is preserved
-        this.saveState(address, msg.uid, validity ?? state?.uidValidity ?? null);
+        const outcome = await this.handle(ctx, msg.uid, msg.raw);
+        if (outcome === 'retry') break; // order is preserved: retry from this message on the next pass
+        if (outcome === 'skipped') skipped = true;
+        if (!skipped) this.saveState(address, msg.uid, validity ?? state?.uidValidity ?? null);
       }
     } finally {
       await mb.imap.close?.().catch(() => undefined);
     }
   }
 
+  /** Our send log first, then the thread ids the lead carries in Jira (emails sent by another PC). */
+  private findOrigin(address: string, id: string): Origin | undefined {
+    const { db } = this.deps;
+    const sent = db.select().from(sendLog).where(and(eq(sendLog.messageId, id), eq(sendLog.mailbox, address))).get();
+    if (sent) return { issueKey: sent.issueKey, spaceKey: sent.spaceKey, recipient: sent.recipient };
+    const lead = db
+      .select()
+      .from(leadsCache)
+      .where(sql`instr(${leadsCache.threadMessageIds}, ${JSON.stringify(id)}) > 0`)
+      .get();
+    return lead?.email ? { issueKey: lead.issueKey, spaceKey: lead.spaceKey, recipient: lead.email } : undefined;
+  }
+
   private isOurs(address: string): (id: string) => boolean {
-    return (id) =>
-      this.deps.db.select({ id: sendLog.id }).from(sendLog).where(and(eq(sendLog.messageId, id), eq(sendLog.mailbox, address))).get() !==
-      undefined;
+    return (id) => this.findOrigin(address, id) !== undefined;
   }
 
   private record(ctx: Context, uid: number, key: string, kind: LogKind, issueKey?: string, receivedAt?: string): void {
@@ -258,30 +309,32 @@ export class InboxLoop {
     ctx.result.processed.push({ mailbox: ctx.address, uid, kind, ...(issueKey ? { issueKey } : {}) });
   }
 
-  /** Processes one message. Returns false when it must be retried (the pass then stops here). */
-  private async handle(ctx: Context, uid: number, raw: Buffer): Promise<boolean> {
+  /** Processes one message: done, to retry next pass (the pass stops here), or skipped (not ours to handle yet). */
+  private async handle(ctx: Context, uid: number, raw: Buffer): Promise<Outcome> {
     const { db } = this.deps;
     const key = await messageKey(raw);
-    if (db.select({ id: inboundLog.id }).from(inboundLog).where(eq(inboundLog.messageId, key)).get()) return true;
+    if (db.select({ id: inboundLog.id }).from(inboundLog).where(eq(inboundLog.messageId, key)).get()) return 'done';
 
-    let issueKey: string | undefined;
+    let target: { cfg: SpaceConfig; origin: Origin } | undefined;
     try {
       const classified = await classifyInbound(raw, this.isOurs(ctx.address), { unsubscribeSubject: UNSUBSCRIBE_SUBJECT });
       if (classified.kind === 'ignored') {
         this.record(ctx, uid, key, 'ignored');
-        return true;
+        return 'done';
       }
       const ourId = classified.kind === 'bounce' ? classified.originalMessageId : classified.inReplyTo;
-      const row = ourId
-        ? db.select().from(sendLog).where(and(eq(sendLog.messageId, ourId), eq(sendLog.mailbox, ctx.address))).get()
-        : undefined;
+      const row = ourId ? this.findOrigin(ctx.address, ourId) : undefined;
       if (!row) {
         this.record(ctx, uid, key, 'ignored');
-        return true;
+        return 'done';
       }
       const space = this.spaces.get(row.spaceKey);
-      if (!space || !ctx.held.has(row.spaceKey)) return true; // not ours to handle on this PC
-      issueKey = row.issueKey;
+      if (!space) {
+        this.record(ctx, uid, key, 'ignored');
+        return 'done';
+      }
+      if (!ctx.held.has(row.spaceKey)) return 'skipped'; // lease not held (or not readable): read again later
+      target = { cfg: space.cfg, origin: row };
 
       let kind: LogKind;
       let receivedAt: string | undefined;
@@ -295,26 +348,64 @@ export class InboxLoop {
       } else {
         ({ kind, receivedAt } = await this.onReply(ctx, space.cfg, row, key, raw, classified));
       }
-      this.record(ctx, uid, key, kind, issueKey, receivedAt);
+      this.record(ctx, uid, key, kind, row.issueKey, receivedAt);
       this.attempts.delete(key);
-      return true;
+      return 'done';
     } catch (err) {
+      // Transient errors (network, 5xx, auth, rate limit) never count: the message waits for the next pass.
+      if (!isPermanent(err)) {
+        ctx.result.warnings.push(`${ctx.address} uid ${uid}: ${message(err)} (will retry)`);
+        return 'retry';
+      }
       const tries = (this.attempts.get(key) ?? 0) + 1;
       this.attempts.set(key, tries);
-      if (tries >= MAX_ATTEMPTS) {
-        ctx.result.warnings.push(`${ctx.address} uid ${uid}: given up after ${tries} attempts: ${message(err)}`);
-        this.record(ctx, uid, key, 'ignored', issueKey);
-        this.attempts.delete(key);
-        return true;
+      if (tries < MAX_ATTEMPTS) {
+        ctx.result.warnings.push(`${ctx.address} uid ${uid}: ${message(err)} (will retry)`);
+        return 'retry';
       }
-      ctx.result.warnings.push(`${ctx.address} uid ${uid}: ${message(err)} (will retry)`);
-      return false;
+      this.attempts.delete(key);
+      await this.flagFailed(ctx, uid, key, target, err);
+      return 'done';
     }
+  }
+
+  /** A reply that cannot be processed is never lost silently: the lead goes to a person, with the Message-ID. */
+  private async flagFailed(
+    ctx: Context,
+    uid: number,
+    key: string,
+    target: { cfg: SpaceConfig; origin: Origin } | undefined,
+    err: unknown,
+  ): Promise<void> {
+    const reason = `${ctx.address} uid ${uid}: given up after ${MAX_ATTEMPTS} attempts: ${message(err)}`;
+    ctx.result.warnings.push(reason);
+    if (target) {
+      const { client, db } = this.deps;
+      const note = `risposta non elaborata (${key}): controllare la casella ${ctx.address}`;
+      try {
+        await setLeadStatus(client, target.cfg, target.origin.issueKey, 'richiede attenzione', {}, db);
+      } catch {
+        // best effort: the issue may not exist any more
+      }
+      try {
+        await logActivity(client, target.origin.issueKey, {
+          direction: 'in',
+          at: this.now().toUTC().toISO()!,
+          subject: note,
+          body: `${note}\nMessage-ID: ${key}\nErrore: ${message(err)}`,
+          messageId: key,
+          note,
+        });
+      } catch {
+        // best effort
+      }
+    }
+    this.record(ctx, uid, key, 'failed', target?.origin.issueKey);
   }
 
   // ---------------------------------------------------------------- handlers
 
-  private async readLead(cfg: SpaceConfig, row: typeof sendLog.$inferSelect): Promise<Lead> {
+  private async readLead(cfg: SpaceConfig, row: Origin): Promise<Lead> {
     const fieldIds = [...new Set(Object.values(cfg.fieldMap))];
     const issue = await this.deps.client.getIssue(row.issueKey, fieldIds);
     const lead = parseLead(cfg.spaceKey, issue.key, issue.fields, cfg);
@@ -322,13 +413,13 @@ export class InboxLoop {
     return lead ?? { issueKey: row.issueKey, spaceKey: cfg.spaceKey, email: row.recipient, status: 'richiede attenzione', threadIds: [] };
   }
 
-  private async onBounce(cfg: SpaceConfig, row: typeof sendLog.$inferSelect): Promise<void> {
+  private async onBounce(cfg: SpaceConfig, row: Origin): Promise<void> {
     const { client, db } = this.deps;
     await addExclusion(client, cfg.spaceKey, { address: row.recipient, reason: 'bounce', at: this.now().toUTC().toISO()! });
     await setLeadStatus(client, cfg, row.issueKey, 'rimbalzato', {}, db);
   }
 
-  private async onAutoReply(cfg: SpaceConfig, row: typeof sendLog.$inferSelect, returnDate: string | undefined): Promise<void> {
+  private async onAutoReply(cfg: SpaceConfig, row: Origin, returnDate: string | undefined): Promise<void> {
     const { client, db } = this.deps;
     const lead = await this.readLead(cfg, row);
     if (!WAITING.includes(lead.status)) return;
@@ -352,7 +443,7 @@ export class InboxLoop {
   private async onReply(
     ctx: Context,
     cfg: SpaceConfig,
-    row: typeof sendLog.$inferSelect,
+    row: Origin,
     key: string,
     raw: Buffer,
     reply: Extract<Awaited<ReturnType<typeof classifyInbound>>, { kind: 'reply' }>,
@@ -362,6 +453,9 @@ export class InboxLoop {
     const receivedAt = (parsed.date ?? this.now().toJSDate()).toISOString();
     const lead = await this.readLead(cfg, row);
     const scan = await scanThread(client, row.issueKey, key);
+
+    // Already in the lead's Jira activity and the lead has moved on: another PC (or an earlier pass) handled it.
+    if (scan.logged && !REPROCESS_OK.includes(lead.status)) return { kind: 'reply', receivedAt };
 
     // 1. Record the reply on the lead (once) and stop the pending follow-ups.
     if (!scan.logged) {
@@ -403,15 +497,26 @@ export class InboxLoop {
       }
     }
     const keywords = await readKeywords(client, cfg.spaceKey, language);
-    const decision = decide(analysis, {
+    // The built-in Italian and English lists always apply, whatever language was detected.
+    const allKeywords = [...BASE_KEYWORDS.it, ...BASE_KEYWORDS.en, ...(keywords ?? [])];
+    const aiDraft = analysis instanceof Error ? undefined : analysis.bozza;
+    let decision = decide(analysis, {
       autoMode: cfg.autoMode,
-      keywordHit: keywords !== null && keywordHit(`${reply.subject}\n${reply.textTrimmed}`, keywords),
+      keywordHit: keywordHit(`${reply.subject}\n${reply.textTrimmed}`, allKeywords),
       keywordsAvailable: keywords !== null,
+      draftOk: aiDraft === undefined || draftProblem(aiDraft, allKeywords) === null,
+      substantive: isSubstantive(reply.textTrimmed),
     });
+    // The signature is added here, never by the AI. A draft too big for the property is never truncated.
+    const signature = `${ctx.mb.settings.displayName}\n${cfg.company}`;
+    const fullDraft = decision.draft ? `${decision.draft}\n\n${signature}` : undefined;
+    if (fullDraft !== undefined && fullDraft.length > MAX_BODY_CHARS) {
+      decision = { status: 'richiede attenzione', sendNow: false, exclude: false };
+    }
 
     if (decision.exclude) await this.excludeAll(cfg, [lead.email, reply.from]);
 
-    if (decision.draft) {
+    if (decision.draft && fullDraft !== undefined) {
       const subject = replySubject(reply.subject);
       const references = [...new Set([...extractIds(parsed.references), key])];
       let imapUid: number | undefined;
@@ -420,7 +525,7 @@ export class InboxLoop {
           from: { address: ctx.mb.settings.address, name: ctx.mb.settings.displayName },
           to: lead.email,
           subject,
-          text: decision.draft,
+          text: fullDraft,
           inReplyTo: key,
           references,
           unsubscribeSubject: UNSUBSCRIBE_SUBJECT,
@@ -431,7 +536,7 @@ export class InboxLoop {
       }
       await saveDraft(client, row.issueKey, {
         subject,
-        body: decision.draft,
+        body: fullDraft,
         inReplyTo: key,
         references,
         mailbox: ctx.address,

@@ -24,7 +24,7 @@ Classify the reply received with exactly one of these values:
 
 Rules for "bozza" (the draft answer):
 1. Include "bozza" ONLY when the classification is "interessato" or "domanda". For every other value omit it.
-2. Write the draft in {{LANGUAGE}}, the language of the reply received, plain text, short and polite, with no subject line and no signature (the signature is added later).
+2. Write the draft in {{LANGUAGE}}, the language of the reply received, plain text, short and polite, with no subject line. Do NOT sign and do not end with a name, company or signature block: the signature is added automatically.
 3. Answer only what the thread supports. Do NOT invent prices, discounts, dates, times, deadlines, availability, deliverables or any commitment. Do not propose or accept a call or a meeting. If the person needs something you cannot answer from the offer description, classify as "richiede_persona" instead.
 4. "motivo" is one short sentence in English explaining the classification.
 

@@ -5,8 +5,8 @@ import { leadsFromCache, type ApprovedDraft, type DraftSource } from '../schedul
 import type { ImapMailbox } from '../mail/imap.js';
 
 export const DRAFT_PROPERTY = 'lead-outreach.draft';
-/** Keeps the property well under Jira's 32 KB limit. */
-const MAX_BODY_CHARS = 12_000;
+/** Keeps the property well under Jira's 32 KB limit. A longer draft is refused, never truncated. */
+export const MAX_BODY_CHARS = 12_000;
 
 export const draftSchema = z.object({
   subject: z.string(),
@@ -28,7 +28,8 @@ export type ImapFor = (mailbox: string) => Pick<ImapMailbox, 'deleteDraft'> | un
 
 export async function saveDraft(client: JiraClient, issueKey: string, draft: ReplyDraft): Promise<void> {
   const parsed = draftSchema.parse(draft);
-  await client.setProperty(issueKey, DRAFT_PROPERTY, { ...parsed, body: parsed.body.slice(0, MAX_BODY_CHARS) });
+  if (parsed.body.length > MAX_BODY_CHARS) throw new Error(`draft longer than ${MAX_BODY_CHARS} characters`);
+  await client.setProperty(issueKey, DRAFT_PROPERTY, parsed);
 }
 
 /** The draft of a lead; null when there is none or the stored value is not a valid draft. */
@@ -97,6 +98,7 @@ export function createDraftSource(deps: DraftSourceDeps): DraftSource {
           body: draft.body,
           inReplyTo: draft.inReplyTo,
           references: draft.references,
+          createdAt: draft.createdAt,
         });
       }
       return out;
@@ -104,8 +106,10 @@ export function createDraftSource(deps: DraftSourceDeps): DraftSource {
 
     async markSent(draft: ApprovedDraft): Promise<void> {
       const stored = await readDraft(deps.client, draft.issueKey).catch(() => null);
+      // A newer draft (a later reply) that no person has seen yet must survive.
+      if (!stored || (draft.createdAt !== undefined && stored.createdAt !== draft.createdAt)) return;
       await deps.client.deleteProperty(draft.issueKey, DRAFT_PROPERTY);
-      if (stored) await deleteImapCopy(stored, deps.imapFor);
+      await deleteImapCopy(stored, deps.imapFor);
     },
   };
 }

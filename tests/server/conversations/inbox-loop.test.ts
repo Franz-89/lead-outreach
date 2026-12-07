@@ -5,7 +5,7 @@ import { DateTime } from 'luxon';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ZodType } from 'zod';
-import { createDraftSource, readDraft, approveDraft, discardDraft } from '../../../src/server/conversations/drafts.js';
+import { createDraftSource, readDraft, approveDraft, discardDraft, saveDraft } from '../../../src/server/conversations/drafts.js';
 import { InboxLoop, type InboxImap, type InboxLoopDeps } from '../../../src/server/conversations/inbox-loop.js';
 import { inboundLog, leadsCache, mailboxState, queue, sendLog } from '../../../src/server/db/schema.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
@@ -20,6 +20,8 @@ let fake = createFakeJira(BASE);
 const client = new JiraClient(BASE, 'me@example.com', 'secret-token');
 
 const fixture = (name: string): Buffer => readFileSync(new URL(`../../fixtures/mail/${name}`, import.meta.url));
+const LONG = 'Mi interessa molto la vostra offerta, grazie mille per averci scritto, vorremmo capire meglio i dettagli del servizio e dei tempi.';
+const SIGNED = 'Grazie, restiamo a disposizione.' + String.fromCharCode(10, 10) + 'Sales Acme' + String.fromCharCode(10) + 'Acme';
 const OUR_ID = '<lo.abcdefghijklmnopqrstuvwxyz@example.com>';
 const MAILBOX = 'sender@example.com';
 const NOW = DateTime.fromISO('2026-12-07T10:00:00', { zone: 'Europe/Rome' });
@@ -202,7 +204,7 @@ describe('InboxLoop', () => {
     const draft = await readDraft(client, h.issue.key);
     expect(draft).toEqual({
       subject: 'Re: Proposta',
-      body: 'Grazie, restiamo a disposizione.',
+      body: SIGNED,
       inReplyTo: '<reply-1@example.it>',
       references: [OUR_ID, '<reply-1@example.it>'],
       mailbox: MAILBOX,
@@ -224,7 +226,7 @@ describe('InboxLoop', () => {
 
   it('sends nothing on its own when auto mode is off, and approval makes the draft sendable', async () => {
     const h = harness();
-    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa molto la vostra offerta, grazie mille per averci scritto.' }) }];
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
     await h.loop.tick();
     const source = createDraftSource({ db: h.db, client });
     expect(await source.listApproved('LO')).toEqual([]);
@@ -237,16 +239,17 @@ describe('InboxLoop', () => {
         issueKey: h.issue.key,
         mailbox: MAILBOX,
         subject: 'Re: Proposta',
-        body: 'Grazie, restiamo a disposizione.',
+        body: SIGNED,
         inReplyTo: '<reply-1@example.it>',
         references: [OUR_ID, '<reply-1@example.it>'],
+        createdAt: NOW.toUTC().toISO(),
       },
     ]);
   });
 
   it('auto mode: an interested reply without safety keywords is queued as an approved draft', async () => {
     const h = harness({ autoMode: true });
-    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa molto la vostra offerta, grazie mille per averci scritto.' }) }];
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
     await h.loop.tick();
     expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: true });
     expect(status(h)).toBe('da approvare');
@@ -286,7 +289,7 @@ describe('InboxLoop', () => {
 
   it('an old draft is discarded when a later reply needs no answer', async () => {
     const h = harness();
-    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa molto la vostra offerta, grazie mille per averci scritto.' }) }];
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
     await h.loop.tick();
     expect(await readDraft(client, h.issue.key)).not.toBeNull();
     h.aiAnswer.current = { classificazione: 'non_interessato', motivo: 'declines' };
@@ -368,7 +371,7 @@ describe('InboxLoop', () => {
 
   it('persists the last uid, and rereads from 0 when UIDVALIDITY changes', async () => {
     const h = harness();
-    h.imap.messages = [{ uid: 5, raw: reply({ body: 'Mi interessa molto la vostra offerta, grazie mille per averci scritto.' }) }];
+    h.imap.messages = [{ uid: 5, raw: reply({ body: LONG }) }];
     await h.loop.tick();
     expect(h.db.select().from(mailboxState).get()).toEqual({ mailbox: MAILBOX, lastUid: 5, uidValidity: '1' });
     await h.loop.tick();
@@ -396,9 +399,9 @@ describe('InboxLoop', () => {
     expect(h.imap.fetchCalls).toEqual([]);
   });
 
-  it('retries a message when Jira fails, without advancing past it, then gives up after 3 tries', async () => {
+  it('a permanent error is retried, then the lead goes to a person with the Message-ID and the log says failed', async () => {
     const h = harness();
-    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }, { uid: 2, raw: fixture('out-of-office.eml') }];
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
     server.use(http.get(`${BASE}/rest/api/3/issue/:key`, () => new HttpResponse(null, { status: 404 })));
     const first = await h.loop.tick();
     expect(first.processed).toEqual([]);
@@ -407,7 +410,191 @@ describe('InboxLoop', () => {
     await h.loop.tick();
     const third = await h.loop.tick();
     expect(third.warnings[0]).toContain('given up');
-    expect(h.db.select().from(inboundLog).all().map((r) => [r.uid, r.kind])).toContainEqual([1, 'ignored']);
+    expect(h.db.select().from(inboundLog).all().map((r) => [r.uid, r.kind])).toEqual([[1, 'failed']]);
+    expect(status(h)).toBe('richiede attenzione');
+    expect(JSON.stringify(h.issue.comments)).toContain('<reply-1@example.it>');
+    expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 1 });
+  });
+
+  it('transient errors never count as attempts: the reply is never given up', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
+    server.use(http.get(`${BASE}/rest/api/3/issue/:key`, () => new HttpResponse(null, { status: 503 })));
+    for (let i = 0; i < 6; i++) {
+      const r = await h.loop.tick();
+      expect(r.warnings[0]).toContain('will retry');
+    }
+    expect(h.db.select().from(inboundLog).all()).toEqual([]);
+    expect(status(h)).toBe('primo contatto inviato');
+    server.resetHandlers(
+      ...fake.handlers,
+      http.get(`${BASE}/rest/api/3/issue/:key`, ({ params }) => {
+        const issue = fake.find(String(params.key))!;
+        return HttpResponse.json({ key: issue.key, id: issue.id, fields: issue.fields });
+      }),
+    );
+    await h.loop.tick();
+    expect(h.db.select().from(inboundLog).all().map((r) => r.kind)).toEqual(['reply']);
+    expect(await readDraft(client, h.issue.key)).not.toBeNull();
+  });
+
+  it('a message skipped because the lease is not held is processed once the lease is back', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 3, raw: reply({ body: LONG }) }];
+    h.leaseHeld.current = false;
+    await h.loop.tick();
+    expect(h.imap.fetchCalls).toEqual([]);
+    // Regained: the message is still there to be read.
+    h.leaseHeld.current = true;
+    await h.loop.tick();
+    expect(comments(h)).toBe(1);
+  });
+
+  it('never moves the cursor past a message of a space whose lease is not held', async () => {
+    const h = harness();
+    // a second space on the same mailbox whose lease this PC does not hold
+    const otherCfg = spaceConfigSchema.parse({ ...cfg(false), spaceKey: 'XX' });
+    const lease = { held: false };
+    const loop = new InboxLoop({
+      db: h.db,
+      client,
+      machineId: 'm1',
+      spaces: [
+        { cfg: otherCfg, lease: { holder: async () => (lease.held ? { machineId: 'm1', machineName: 'pc', expiresAt: '2030-01-01T00:00:00.000Z', acquiredAt: '2026-01-01T00:00:00.000Z' } : null) } },
+        { cfg: h.config, lease: { holder: async () => ({ machineId: 'm1', machineName: 'pc', expiresAt: '2030-01-01T00:00:00.000Z', acquiredAt: '2026-01-01T00:00:00.000Z' }) } },
+      ],
+      mailbox: () => ({ settings: { address: MAILBOX, displayName: 'Sales Acme', smtpHost: 's', smtpPort: 465, imapHost: 'i', imapPort: 993, firstUseDate: '2026-12-01' }, imap: h.imap }),
+      ai: { run: async () => { throw new Error('no ai'); } },
+      now: () => NOW,
+    });
+    // an email sent from space XX
+    const xx = fake.addIssue('XX', 'Lead', []);
+    xx.fields = { [fieldMap.email]: 'zed@example.it', [fieldMap.outreachStatus]: { value: 'primo contatto inviato' } };
+    const XXID = '<lo.zzzzzzzzzzzzzzzzzzzzzzzzzz@example.com>';
+    h.db.insert(sendLog).values({ mailbox: MAILBOX, spaceKey: 'XX', issueKey: xx.key, recipient: 'zed@example.it', messageId: XXID, kind: 'first', sentAt: '2026-12-01T09:00:00.000Z', result: 'sent' }).run();
+    h.imap.messages = [
+      { uid: 4, raw: reply({ id: '<for-xx@example.it>', inReplyTo: XXID, body: LONG }) },
+      { uid: 5, raw: reply({ id: '<for-lo@example.it>', body: LONG }) },
+    ];
+    // XX is held by nobody here (fake config issue absent): its message waits, the later LO message is handled.
+    await loop.tick();
+    expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 0 });
+    expect(h.db.select().from(inboundLog).all().map((r) => r.uid)).toEqual([5]);
+    lease.held = true;
+    h.aiAnswer.current = { classificazione: 'conclusa', motivo: 'x' };
+    const ai = { run: async <T,>(_p: string, schema: ZodType<T>): Promise<T> => schema.parse(h.aiAnswer.current) };
+    const loop2 = new InboxLoop({
+      db: h.db, client, machineId: 'm1',
+      spaces: [{ cfg: otherCfg, lease: { holder: async () => ({ machineId: 'm1', machineName: 'pc', expiresAt: '2030-01-01T00:00:00.000Z', acquiredAt: '2026-01-01T00:00:00.000Z' }) } }],
+      mailbox: () => ({ settings: { address: MAILBOX, displayName: 'Sales Acme', smtpHost: 's', smtpPort: 465, imapHost: 'i', imapPort: 993, firstUseDate: '2026-12-01' }, imap: h.imap }),
+      ai, now: () => NOW,
+    });
+    await loop2.tick();
+    expect(h.db.select().from(inboundLog).all().map((r) => r.uid).sort()).toEqual([4, 5]);
+    expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 5 });
+  });
+
+  it('processes a reply to an email known only through the cached thread ids (sent by another PC)', async () => {
+    const h = harness();
+    h.db.delete(sendLog).where(eq(sendLog.mailbox, MAILBOX)).run();
+    h.db.update(leadsCache).set({ threadMessageIds: [OUR_ID] }).where(eq(leadsCache.issueKey, h.issue.key)).run();
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    const res = await h.loop.tick();
+    expect(res.processed.map((p) => p.kind)).toEqual(['reply']);
+    expect(h.prompts).toHaveLength(1);
+    expect(status(h)).toBe('da approvare');
+  });
+
+  it('a reply already logged in Jira, with the lead already moved on, is skipped without the AI', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick(); // another PC (here: an earlier pass) handled it: lead is now da approvare
+    expect(h.prompts).toHaveLength(1);
+    h.db.delete(inboundLog).run(); // this PC has no local record of it
+    h.db.delete(mailboxState).run();
+    await h.loop.tick();
+    expect(h.prompts).toHaveLength(1);
+    expect(comments(h)).toBe(1);
+    expect(h.db.select().from(inboundLog).all().map((r) => r.kind)).toEqual(['reply']);
+  });
+
+  it('auto mode: a draft with a link is downgraded to approval', async () => {
+    const h = harness({ autoMode: true });
+    h.aiAnswer.current = { classificazione: 'interessato', motivo: 'x', bozza: 'Ecco i dettagli su https://acme.example/offerta per lei.' };
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false });
+    expect(status(h)).toBe('da approvare');
+    expect(h.requeue).not.toHaveBeenCalled();
+  });
+
+  it('auto mode: a draft that mentions a call is downgraded to approval', async () => {
+    const h = harness({ autoMode: true });
+    h.aiAnswer.current = { classificazione: 'interessato', motivo: 'x', bozza: 'Volentieri, possiamo organizzare una call.' };
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false });
+    expect(h.requeue).not.toHaveBeenCalled();
+  });
+
+  it('auto mode: a draft over 250 words or with shouting is downgraded', async () => {
+    const h = harness({ autoMode: true });
+    h.aiAnswer.current = { classificazione: 'interessato', motivo: 'x', bozza: 'parola '.repeat(260).trim() };
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false });
+    const h2 = harness({ autoMode: true });
+    h2.aiAnswer.current = { classificazione: 'interessato', motivo: 'x', bozza: 'Grazie, GRATIS per lei!!' };
+    h2.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h2.loop.tick();
+    expect(await readDraft(client, h2.issue.key)).toMatchObject({ approved: false });
+  });
+
+  it('an oversize draft requires attention and is never truncated or saved', async () => {
+    const h = harness({ autoMode: true });
+    h.aiAnswer.current = { classificazione: 'interessato', motivo: 'x', bozza: 'x '.repeat(7000) };
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(status(h)).toBe('richiede attenzione');
+    expect(await readDraft(client, h.issue.key)).toBeNull();
+    expect(h.imap.drafts).toHaveLength(0);
+  });
+
+  it('auto mode: a bare thanks (short, no question) is not auto-answered, a question is', async () => {
+    const h = harness({ autoMode: true });
+    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Grazie, interessante, ci aggiorniamo.' }) }];
+    await h.loop.tick();
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ approved: false });
+    const h2 = harness({ autoMode: true });
+    h2.imap.messages = [{ uid: 1, raw: reply({ body: 'Quanto dura il servizio?' }) }];
+    await h2.loop.tick();
+    expect(await readDraft(client, h2.issue.key)).toMatchObject({ approved: true });
+  });
+
+  it('auto mode: the built-in keywords apply to a reply in another language', async () => {
+    const h = harness({ autoMode: true });
+    h.imap.messages = [
+      { uid: 1, raw: reply({ body: 'Vielen Dank für Ihre Nachricht. Wir haben großes Interesse und würden gerne ein meeting vereinbaren.' }) },
+    ];
+    // German has stored keywords, so only the built-in lists can catch the English word.
+    const config = fake.addIssue('LO', 'cfg', ['lead-outreach-config']);
+    config.properties.set('lead-outreach.keywords.de', ['termin', 'anruf']);
+    await h.loop.tick();
+    expect(await readDraft(client, h.issue.key)).toMatchObject({ language: 'de', approved: false });
+    expect(h.requeue).not.toHaveBeenCalled();
+  });
+
+  it('markSent leaves a newer draft untouched', async () => {
+    const h = harness({ autoMode: true });
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    const source = createDraftSource({ db: h.db, client, imapFor: () => h.imap });
+    const [old] = await source.listApproved('LO');
+    const newer = { ...(await readDraft(client, h.issue.key))!, body: 'Newer draft', createdAt: '2026-12-08T10:00:00.000Z', approved: false };
+    await saveDraft(client, h.issue.key, newer);
+    await source.markSent!(old!, '<lo.sent@example.com>');
+    expect(await readDraft(client, h.issue.key)).toEqual(newer);
+    expect(h.imap.deleted).toEqual([]);
   });
 
   it('runs one pass at a time', async () => {
@@ -430,7 +617,7 @@ describe('InboxLoop', () => {
 
   it('the draft source clears the property and the Drafts copy on markSent', async () => {
     const h = harness({ autoMode: true });
-    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa molto la vostra offerta, grazie mille per averci scritto.' }) }];
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
     await h.loop.tick();
     const imapFor = () => h.imap;
     const source = createDraftSource({ db: h.db, client, imapFor });
@@ -443,7 +630,7 @@ describe('InboxLoop', () => {
 
   it('discardDraft removes the property and, best effort, the IMAP copy', async () => {
     const h = harness();
-    h.imap.messages = [{ uid: 1, raw: reply({ body: 'Mi interessa molto la vostra offerta, grazie mille per averci scritto.' }) }];
+    h.imap.messages = [{ uid: 1, raw: reply({ body: LONG }) }];
     await h.loop.tick();
     await discardDraft(client, h.issue.key, () => ({ deleteDraft: async () => Promise.reject(new Error('imap down')) }));
     expect(await readDraft(client, h.issue.key)).toBeNull();

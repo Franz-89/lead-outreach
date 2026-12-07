@@ -32,6 +32,8 @@ export interface ApprovedDraft {
   body: string;
   inReplyTo: string;
   references: string[];
+  /** Creation time of the stored draft, to tell it from a newer one. */
+  createdAt?: string;
 }
 
 export interface DraftSource {

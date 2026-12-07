@@ -33,6 +33,11 @@ describe('decide', () => {
     expect(d.status).toBe('da approvare');
   });
 
+  it('a draft that failed the content checks, or a bare thanks, is not auto-sent', () => {
+    expect(decide(a('domanda', 'Ciao'), { ...auto, draftOk: false })).toMatchObject({ sendNow: false, status: 'da approvare' });
+    expect(decide(a('domanda', 'Ciao'), { ...auto, substantive: false })).toMatchObject({ sendNow: false, status: 'da approvare' });
+  });
+
   it('interessato without a draft (or with a blank one) requires attention', () => {
     expect(decide(a('interessato'), auto)).toEqual({ status: 'richiede attenzione', sendNow: false, exclude: false });
     expect(decide(a('domanda', '   '), auto)).toEqual({ status: 'richiede attenzione', sendNow: false, exclude: false });
