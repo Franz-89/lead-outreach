@@ -18,6 +18,7 @@ import { getMachine } from '../../src/server/config/machine.js';
 import { openDb, type Db } from '../../src/server/db/index.js';
 import { events, leadsCache, queue, sendLog } from '../../src/server/db/schema.js';
 import { readActivity } from '../../src/server/jira/activity.js';
+import { ImapMailbox } from '../../src/server/mail/imap.js';
 import { JiraClient } from '../../src/server/jira/client.js';
 import { Runtime, SEND_INTERVAL_MS } from '../../src/server/runtime.js';
 import { RENEW_INTERVAL_MS } from '../../src/server/scheduler/lease.js';
@@ -56,6 +57,16 @@ const BRUNO = `bruno.neri.${RUN}@bianchi.it`;
 const ROME = { zone: 'Europe/Rome' };
 /** Tuesday 15 December 2026, 10:00 Rome: a business day (8 December is the holiday), inside the 09:00-12:00 window. */
 const DAY1 = DateTime.fromISO('2026-12-15T10:00:00', ROME);
+
+/**
+ * GreenMail dates messages with the real time, while the test clock is fixed: the first-sight SEARCH SINCE
+ * (a day before the first send, by the test clock) is moved back to a day before the real now when that is earlier.
+ */
+class RealTimeImap extends ImapMailbox {
+  override startUid(since: Date): Promise<number> {
+    return super.startUid(new Date(Math.min(since.getTime(), Date.now() - 24 * 60 * 60 * 1000)));
+  }
+}
 const DAY2 = DAY1.plus({ days: 1 });
 const DAY3 = DAY1.plus({ days: 2 });
 
@@ -266,6 +277,7 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
       secrets,
       settings: { load: () => loadSettings(), save: (s) => saveSettings(s) },
       now: () => clock,
+      makeImap: (m, p) => new RealTimeImap(m, p),
       scheduler,
       resolver,
       makeAi: () => makeFakeAi(aiPrompts),
@@ -371,6 +383,9 @@ describe.skipIf(!greenmailUp)('full flow: Jira (msw) + the real Runtime and API 
     // Why it is not auto-sent: autoMode is ON, no safety keyword is hit, but the reply is a bare 4-word
     // statement without a question, so the deterministic "substantive" guard asks for approval.
     expect(isSubstantive(REPLY_INTERESTED)).toBe(false);
+    // A lead in "richiede attenzione" stays with the person whatever it writes next: Tommaso has called Anna and
+    // put the lead back in conversation in Jira before her next email.
+    fake.find(annaKey)!.fields[fieldMap.outreachStatus] = { value: 'in conversazione' };
     const secondId = (secondReplyId = await deliverReply({
       from: ANNA,
       subject: `Re: ${firstToAnna.subject}`,
