@@ -70,6 +70,11 @@ function threadIds(parsed: ParsedMail): string[] {
   return ids;
 }
 
+/** The thread ids (In-Reply-To and References) of a raw message; works on a header block alone. */
+export async function referencedIds(raw: Buffer): Promise<string[]> {
+  return threadIds(await simpleParser(raw));
+}
+
 function firstAddress(obj: AddressObject | AddressObject[] | undefined): string | undefined {
   const o = Array.isArray(obj) ? obj[0] : obj;
   return o?.value[0]?.address?.toLowerCase();

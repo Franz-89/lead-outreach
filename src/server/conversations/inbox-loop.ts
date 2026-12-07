@@ -16,7 +16,7 @@ import { cachedLeadStatus, emitLeadTransition, type EventSink } from '../events/
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { composeEmail } from '../mail/compose.js';
 import type { ImapMailbox } from '../mail/imap.js';
-import { classifyInbound } from '../mail/inbound.js';
+import { classifyInbound, referencedIds } from '../mail/inbound.js';
 import { addBusinessDays, SCHEDULE_ZONE } from '../scheduler/calendar.js';
 import { UNSUBSCRIBE_SUBJECT, type SpaceRuntime } from '../scheduler/sender.js';
 import { resolveLanguage } from '../templates/language.js';
@@ -43,6 +43,11 @@ export interface InboxImap extends Pick<ImapMailbox, 'fetchSince' | 'appendToDra
   close?(): Promise<void>;
   /** When absent a UIDVALIDITY change cannot be detected. */
   uidValidity?(): Promise<string | undefined>;
+  /**
+   * The uid to start reading after, for a mailbox seen for the first time: just below the first message received
+   * since `since`. When absent the whole folder is read once.
+   */
+  startUid?(since: Date): Promise<number>;
 }
 
 export interface InboxMailbox {
@@ -279,16 +284,23 @@ export class InboxLoop {
       const state = this.readState(address);
       let lastUid = state?.lastUid ?? 0;
       const validity = (await mb.imap.uidValidity?.()) ?? null;
-      if (validity !== null && state?.uidValidity != null && state.uidValidity !== validity) {
+      const validityChanged = validity !== null && state?.uidValidity != null && state.uidValidity !== validity;
+      if (validityChanged) {
         lastUid = 0; // the uids of the old numbering are meaningless: read the folder again (inbound_log dedups)
         ctx.result.warnings.push(`${address}: UIDVALIDITY changed, rereading the inbox`);
       }
-      if (validity !== null && (state?.uidValidity ?? null) !== validity) this.saveState(address, lastUid, validity);
+      // First sight (or a new numbering): nothing received before our first email can be a reply to it.
+      if ((!state || validityChanged) && mb.imap.startUid) {
+        lastUid = await mb.imap.startUid(this.searchSince(address));
+        this.saveState(address, lastUid, validity ?? state?.uidValidity ?? null);
+      } else if (validity !== null && (state?.uidValidity ?? null) !== validity) {
+        this.saveState(address, lastUid, validity);
+      }
 
       // The cursor never moves past a message skipped for lease reasons: it is read again next pass.
       let skipped = false;
       for await (const msg of mb.imap.fetchSince(lastUid)) {
-        const outcome = await this.handle(ctx, msg.uid, msg.raw);
+        const outcome = msg.oversized ? await this.handleOversized(ctx, msg.uid, msg.raw) : await this.handle(ctx, msg.uid, msg.raw);
         if (outcome === 'retry') break; // order is preserved: retry from this message on the next pass
         if (outcome === 'skipped') skipped = true;
         if (!skipped) this.saveState(address, msg.uid, validity ?? state?.uidValidity ?? null);
@@ -296,6 +308,35 @@ export class InboxLoop {
     } finally {
       await mb.imap.close?.().catch(() => undefined);
     }
+  }
+
+  /** One day before the earliest email this mailbox sent (as known locally), else yesterday: the SEARCH SINCE date. */
+  private searchSince(address: string): Date {
+    const first = this.deps.db
+      .select({ at: sql<string | null>`min(${sendLog.sentAt})` })
+      .from(sendLog)
+      .where(eq(sendLog.mailbox, address))
+      .get()?.at;
+    const from = first ? DateTime.fromISO(first) : this.now();
+    return from.minus({ days: 1 }).toJSDate();
+  }
+
+  /**
+   * A message too large to download (only its headers were read). When it answers one of our emails the lead
+   * goes to a person, so the reply is never lost silently; otherwise it is ignored.
+   */
+  private async handleOversized(ctx: Context, uid: number, headers: Buffer): Promise<Outcome> {
+    const key = await messageKey(headers);
+    if (this.deps.db.select({ id: inboundLog.id }).from(inboundLog).where(eq(inboundLog.messageId, key)).get()) return 'done';
+    const origin = (await referencedIds(headers)).map((id) => this.findOrigin(ctx.address, id)).find(Boolean);
+    const space = origin ? this.spaces.get(origin.spaceKey) : undefined;
+    if (!origin || !space) {
+      this.record(ctx, uid, key, 'ignored');
+      return 'done';
+    }
+    if (!ctx.held.has(origin.spaceKey)) return 'skipped';
+    await this.flagFailed(ctx, uid, key, { cfg: space.cfg, origin }, new Error('message larger than 10 MB, not downloaded'));
+    return 'done';
   }
 
   /** Our send log first, then the thread ids the lead carries in Jira (emails sent by another PC). */

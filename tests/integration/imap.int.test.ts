@@ -83,4 +83,47 @@ describe.skipIf(!greenmailUp)('ImapMailbox against GreenMail', () => {
       await box.close();
     }
   });
+
+  it('starts the cursor from SEARCH SINCE and reads in batches, oversized messages as headers only', async () => {
+    const seeder = new ImapFlow({ host: '127.0.0.1', port: 3143, secure: false, auth: { user: 'test', pass: 'test' }, logger: false });
+    await seeder.connect();
+    const box = new ImapMailbox(mailbox, 'test', { authUser: 'test', batchSize: 2, maxMessageBytes: 2000 });
+    await box.connect();
+    try {
+      const appended: number[] = [];
+      for (const subject of ['b-1', 'b-2', 'b-3']) {
+        const res = await seeder.append('INBOX', (await mk(subject)).raw);
+        if (!res || !res.uid) throw new Error('seeding failed');
+        appended.push(res.uid);
+      }
+      const big = await composeEmail({
+        from: { address: 'test@example.com', name: 'Test' },
+        to: 'test@example.com',
+        subject: 'b-big',
+        text: 'x'.repeat(5000),
+        unsubscribeSubject: 'unsubscribe',
+      });
+      const bigRes = await seeder.append('INBOX', big.raw);
+      if (!bigRes || !bigRes.uid) throw new Error('seeding failed');
+      const last = bigRes.uid;
+
+      // Nothing received in the future: the cursor starts at the newest message.
+      expect(await box.startUid(new Date(Date.now() + 3 * 24 * 60 * 60 * 1000))).toBe(last);
+      // Everything since yesterday: the cursor starts below the oldest message of that range.
+      const start = await box.startUid(new Date(Date.now() - 24 * 60 * 60 * 1000));
+      expect(start).toBeLessThan(appended[0]!);
+
+      const got: { uid: number; raw: Buffer; oversized?: true }[] = [];
+      for await (const m of box.fetchSince(appended[0]! - 1)) got.push(m);
+      expect(got.map((m) => m.uid)).toEqual([...appended, last]);
+      const oversized = got.find((m) => m.uid === last)!;
+      expect(oversized.oversized).toBe(true);
+      expect(oversized.raw.toString()).toContain('Subject: b-big');
+      expect(oversized.raw.toString()).not.toContain('xxxxxxxxxx');
+      expect(got.filter((m) => m.oversized)).toHaveLength(1);
+    } finally {
+      await seeder.logout().catch(() => undefined);
+      await box.close();
+    }
+  });
 });

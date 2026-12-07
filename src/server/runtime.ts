@@ -417,6 +417,7 @@ ${token}` : '';
         await open?.close();
       },
       uidValidity: () => need().uidValidity(),
+      startUid: (since) => need().startUid(since),
       fetchSince: (uid) => need().fetchSince(uid),
       appendToDrafts: (raw) => need().appendToDrafts(raw),
       deleteDraft: (uid) => need().deleteDraft(uid),

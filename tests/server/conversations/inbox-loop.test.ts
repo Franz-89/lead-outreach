@@ -60,11 +60,12 @@ function reply(opts: { id?: string; subject?: string; body: string; inReplyTo?: 
 }
 
 class FakeImap implements InboxImap {
-  messages: { uid: number; raw: Buffer }[] = [];
+  messages: { uid: number; raw: Buffer; oversized?: true }[] = [];
   validity: string | undefined = '1';
   fetchCalls: number[] = [];
   drafts: Buffer[] = [];
   deleted: number[] = [];
+  startUid?: (since: Date) => Promise<number>;
   async *fetchSince(uid: number) {
     this.fetchCalls.push(uid);
     for (const m of this.messages) if (m.uid > uid) yield m;
@@ -418,6 +419,67 @@ describe('InboxLoop', () => {
     expect(h.imap.fetchCalls).toEqual([0, 5, 0]);
     expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 5, uidValidity: '2' });
     expect(h.prompts).toHaveLength(1); // the reread did not process the message again
+  });
+
+  it('first sight of a mailbox starts the cursor at SEARCH SINCE the earliest local send, minus a day', async () => {
+    const h = harness();
+    h.db.insert(sendLog)
+      .values({ mailbox: MAILBOX, spaceKey: 'LO', issueKey: h.issue.key, recipient: 'x@example.it', messageId: '<lo.older@example.com>', kind: 'first', sentAt: '2026-11-20T15:00:00.000Z', result: 'foreign' })
+      .run();
+    const since: Date[] = [];
+    h.imap.startUid = async (d: Date) => (since.push(d), 40);
+    h.imap.messages = [{ uid: 41, raw: reply({ body: LONG }) }];
+    await h.loop.tick();
+    expect(since.map((d) => d.toISOString())).toEqual(['2026-11-19T15:00:00.000Z']);
+    expect(h.imap.fetchCalls).toEqual([40]);
+    expect(h.db.select().from(mailboxState).get()).toEqual({ mailbox: MAILBOX, lastUid: 41, uidValidity: '1' });
+    // Known mailbox: the cursor is used, no new search.
+    await h.loop.tick();
+    expect(since).toHaveLength(1);
+    expect(h.imap.fetchCalls).toEqual([40, 41]);
+  });
+
+  it('first sight with only thread ids from another PC searches since yesterday', async () => {
+    const h = harness();
+    h.db.delete(sendLog).where(eq(sendLog.mailbox, MAILBOX)).run();
+    h.db.update(leadsCache).set({ threadMessageIds: [OUR_ID] }).run();
+    const since: Date[] = [];
+    h.imap.startUid = async (d: Date) => (since.push(d), 7);
+    await h.loop.tick();
+    expect(since.map((d) => d.toISOString())).toEqual([NOW.minus({ days: 1 }).toUTC().toISO()]);
+    expect(h.imap.fetchCalls).toEqual([7]);
+    expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 7 });
+  });
+
+  it('a UIDVALIDITY change searches again instead of rereading the whole folder', async () => {
+    const h = harness();
+    const since: Date[] = [];
+    h.imap.startUid = async (d: Date) => (since.push(d), 3);
+    await h.loop.tick();
+    h.imap.validity = '2';
+    await h.loop.tick();
+    expect(since).toHaveLength(2);
+    expect(h.imap.fetchCalls).toEqual([3, 3]);
+    expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 3, uidValidity: '2' });
+  });
+
+  it('an oversized message in one of our threads is logged failed and flags the lead', async () => {
+    const h = harness();
+    const headers = reply({ body: '' });
+    h.imap.messages = [{ uid: 1, raw: headers, oversized: true }];
+    await h.loop.tick();
+    expect(status(h)).toBe('richiede attenzione');
+    expect(h.prompts).toHaveLength(0);
+    expect(h.db.select().from(inboundLog).get()).toMatchObject({ uid: 1, kind: 'failed', issueKey: h.issue.key });
+    expect(h.db.select().from(mailboxState).get()).toMatchObject({ lastUid: 1 });
+  });
+
+  it('an oversized message outside our threads is ignored', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: reply({ body: '', inReplyTo: '<someone-else@example.org>' }), oversized: true }];
+    await h.loop.tick();
+    expect(status(h)).toBe('primo contatto inviato');
+    expect(h.db.select().from(inboundLog).get()).toMatchObject({ uid: 1, kind: 'ignored' });
   });
 
   it('does nothing for a space whose lease this PC does not hold', async () => {
