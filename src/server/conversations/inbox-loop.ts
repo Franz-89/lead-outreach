@@ -346,6 +346,14 @@ export class InboxLoop {
         this.record(ctx, uid, key, 'ignored');
         return 'done';
       }
+      if (classified.kind === 'unsubscribe-request') {
+        const outcome = await this.onUnsubscribeRequest(ctx, key, classified);
+        if (outcome === 'skipped') return 'skipped';
+        this.record(ctx, uid, key, 'unsubscribe', outcome.issueKey);
+        this.attempts.delete(key);
+        db.delete(inboundRetry).where(eq(inboundRetry.messageId, key)).run();
+        return 'done';
+      }
       const ourId = classified.kind === 'bounce' ? classified.originalMessageId : classified.inReplyTo;
       const row = ourId ? this.findOrigin(ctx.address, ourId) : undefined;
       if (!row) {
@@ -477,6 +485,67 @@ export class InboxLoop {
     for (const address of new Set(addresses.map((a) => a.trim().toLowerCase()).filter(Boolean))) {
       await addExclusion(this.deps.client, cfg.spaceKey, { address, reason: 'unsubscribe', at });
     }
+  }
+
+  /**
+   * A click on the List-Unsubscribe mailto: a new message with no thread id, so the lead is found by the sender
+   * address among the leads and recipients of the spaces that send from this mailbox. Every match is excluded and
+   * unsubscribed; with no match the address is still excluded in every held space of the mailbox. When a match
+   * belongs to a space whose lease is not held, nothing is done and the message is read again later.
+   */
+  private async onUnsubscribeRequest(
+    ctx: Context,
+    key: string,
+    request: Extract<Awaited<ReturnType<typeof classifyInbound>>, { kind: 'unsubscribe-request' }>,
+  ): Promise<'skipped' | { issueKey?: string }> {
+    const { db, client } = this.deps;
+    const address = request.from.trim().toLowerCase();
+    const spaceKeys = [...this.spaces.values()]
+      .filter((s) => s.cfg.mailbox.toLowerCase() === ctx.address.toLowerCase())
+      .map((s) => s.cfg.spaceKey);
+    const matches = new Map<string, string>(); // issue key -> space key
+    if (spaceKeys.length > 0) {
+      for (const row of db
+        .select({ issueKey: leadsCache.issueKey, spaceKey: leadsCache.spaceKey })
+        .from(leadsCache)
+        .where(and(inArray(leadsCache.spaceKey, spaceKeys), sql`lower(trim(${leadsCache.email})) = ${address}`))
+        .all()) {
+        matches.set(row.issueKey, row.spaceKey);
+      }
+    }
+    for (const row of db
+      .select({ issueKey: sendLog.issueKey, spaceKey: sendLog.spaceKey })
+      .from(sendLog)
+      .where(and(eq(sendLog.mailbox, ctx.address), sql`lower(${sendLog.recipient}) = ${address}`))
+      .all()) {
+      if (spaceKeys.includes(row.spaceKey)) matches.set(row.issueKey, row.spaceKey);
+    }
+    if ([...matches.values()].some((spaceKey) => !ctx.held.has(spaceKey))) return 'skipped';
+
+    const at = this.now().toUTC().toISO()!;
+    // The exclusion comes first: it alone stops every later send to the address.
+    for (const spaceKey of matches.size > 0 ? new Set(matches.values()) : ctx.held) {
+      await addExclusion(client, spaceKey, { address, reason: 'unsubscribe', at });
+    }
+    for (const [issueKey, spaceKey] of matches) {
+      const cfg = this.spaces.get(spaceKey)!.cfg;
+      const lead = await this.readLead(cfg, { issueKey, spaceKey, recipient: address });
+      if (!(await scanThread(client, issueKey, key)).logged) {
+        await logActivity(client, issueKey, {
+          direction: 'in',
+          at,
+          subject: request.subject,
+          body: request.text || '(richiesta di disiscrizione dal pulsante del programma di posta)',
+          messageId: key,
+        });
+      }
+      db.update(queue).set({ state: 'cancelled' }).where(and(eq(queue.issueKey, issueKey), eq(queue.state, 'pending'))).run();
+      if (lead.status === 'disiscritto') continue;
+      await setLeadStatus(client, cfg, issueKey, 'disiscritto', {}, db);
+      emitLeadTransition(this.deps.events, { spaceKey, issueKey, from: lead.status, to: 'disiscritto' });
+    }
+    const first = [...matches.keys()][0];
+    return first ? { issueKey: first } : {};
   }
 
   private async onReply(

@@ -324,6 +324,39 @@ describe('InboxLoop', () => {
     expect(res.processed[0]!.kind).toBe('unsubscribe');
   });
 
+  it('a List-Unsubscribe mailto message (no In-Reply-To) unsubscribes the lead found by sender address', async () => {
+    const h = harness();
+    h.db.insert(queue).values({ spaceKey: 'LO', issueKey: h.issue.key, kind: 'followup1', dueAt: '2026-12-11T09:00:00.000Z' }).run();
+    h.imap.messages = [{ uid: 1, raw: fixture('unsubscribe-mailto.eml') }];
+    const res = await h.loop.tick();
+    expect(h.prompts).toHaveLength(0);
+    expect(status(h)).toBe('disiscritto');
+    expect((await readExclusions(client, 'LO')).map((e) => [e.address, e.reason])).toEqual([['mario@example.it', 'unsubscribe']]);
+    expect(res.processed).toEqual([{ mailbox: MAILBOX, uid: 1, kind: 'unsubscribe', issueKey: h.issue.key }]);
+    expect(h.db.select().from(queue).all().every((q) => q.state === 'cancelled')).toBe(true);
+    expect(comments(h)).toBe(1); // the request is visible in the lead's history
+    expect(h.db.select().from(inboundLog).get()).toMatchObject({ kind: 'unsubscribe', issueKey: h.issue.key });
+  });
+
+  it('a List-Unsubscribe mailto message from an unknown address still excludes it in every held space of the mailbox', async () => {
+    const h = harness();
+    const raw = Buffer.from(fixture('unsubscribe-mailto.eml').toString('utf8').replace(/mario@example\.it/g, 'colleague@other.example'));
+    h.imap.messages = [{ uid: 1, raw }];
+    const res = await h.loop.tick();
+    expect(status(h)).toBe('primo contatto inviato');
+    expect((await readExclusions(client, 'LO')).map((e) => e.address)).toEqual(['colleague@other.example']);
+    expect(res.processed).toEqual([{ mailbox: MAILBOX, uid: 1, kind: 'unsubscribe' }]);
+  });
+
+  it('a List-Unsubscribe mailto message for a lead of a space whose lease is not held is read again later', async () => {
+    const h = harness();
+    h.leaseHeld.current = false;
+    h.imap.messages = [{ uid: 1, raw: fixture('unsubscribe-mailto.eml') }];
+    await h.loop.tick();
+    expect(h.db.select().from(inboundLog).all()).toHaveLength(0);
+    expect(status(h)).toBe('primo contatto inviato');
+  });
+
   it('an AI "disiscrizione" sets disiscritto and an unsubscribe exclusion', async () => {
     const h = harness();
     h.aiAnswer.current = { classificazione: 'disiscrizione', motivo: 'asks to stop' };

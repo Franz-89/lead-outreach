@@ -55,6 +55,13 @@ describe('classifyInbound', () => {
     expect(r2).toMatchObject({ kind: 'reply', isUnsubscribe: false });
   });
 
+  it('a List-Unsubscribe mailto message without In-Reply-To is an unsubscribe request from the sender', async () => {
+    const r = await classifyInbound(fixture('unsubscribe-mailto.eml'), ours, { unsubscribeSubject: 'Disiscrizione' });
+    expect(r).toMatchObject({ kind: 'unsubscribe-request', from: 'mario@example.it', messageId: '<gmail-unsub-1@mail.gmail.com>' });
+    // Any other new message without our thread ids stays ignored.
+    expect(await classifyInbound(fixture('unsubscribe-mailto.eml'), ours, { unsubscribeSubject: 'Cancella' })).toEqual({ kind: 'ignored' });
+  });
+
   it('cuts at English and Outlook-style separators and caps at 12000 chars', async () => {
     const mk = (body: string): Buffer =>
       Buffer.from(

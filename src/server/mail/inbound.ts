@@ -3,6 +3,11 @@ import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser';
 
 export type InboundResult =
   | { kind: 'ignored' }
+  /**
+   * A new message (no thread id of ours) whose subject is the unsubscribe subject: what a mail client sends
+   * when the person clicks the List-Unsubscribe mailto. Only the sender address identifies the lead.
+   */
+  | { kind: 'unsubscribe-request'; from: string; messageId: string; subject: string; text: string }
   | { kind: 'bounce'; originalMessageId?: string; recipient?: string }
   | { kind: 'autoreply'; inReplyTo: string; returnDate?: string }
   | {
@@ -201,25 +206,34 @@ export async function classifyInbound(
 
   const inReplyTo = threadIds(parsed).find((id) => knownIds(id));
   if (isBounce(parsed, sender, inReplyTo !== undefined)) return parseBounce(parsed, knownIds);
-  if (!inReplyTo) return { kind: 'ignored' };
 
   const text = (parsed.text ?? '').replace(/\r\n?/g, '\n');
+  const subject = parsed.subject ?? '';
+  const wanted = opts.unsubscribeSubject?.trim().toLowerCase();
+  const isUnsubscribe = wanted !== undefined && wanted !== '' && stripPrefixes(subject).toLowerCase() === wanted;
+  const messageId = parsed.messageId ?? `<sha256:${createHash('sha256').update(raw).digest('hex')}@local>`;
+
+  if (!inReplyTo) {
+    // The List-Unsubscribe mailto of our emails starts a new message: it has no In-Reply-To or References.
+    if (isUnsubscribe && sender && !isAutoReply(parsed)) {
+      return { kind: 'unsubscribe-request', from: sender, messageId, subject, text: trimQuotedText(text) };
+    }
+    return { kind: 'ignored' };
+  }
 
   if (isAutoReply(parsed)) {
     const returnDate = findReturnDate(text, opts.now);
     return { kind: 'autoreply', inReplyTo, ...(returnDate ? { returnDate } : {}) };
   }
 
-  const subject = parsed.subject ?? '';
-  const wanted = opts.unsubscribeSubject?.trim().toLowerCase();
   return {
     kind: 'reply',
     inReplyTo,
-    messageId: parsed.messageId ?? `<sha256:${createHash('sha256').update(raw).digest('hex')}@local>`,
+    messageId,
     from: sender ?? '',
     subject,
     text,
     textTrimmed: trimQuotedText(text),
-    isUnsubscribe: wanted !== undefined && wanted !== '' && stripPrefixes(subject).toLowerCase() === wanted,
+    isUnsubscribe,
   };
 }
