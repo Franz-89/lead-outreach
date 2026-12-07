@@ -43,6 +43,8 @@ const MAX_RATE_LIMIT_RETRIES = 3;
 const DEFAULT_RETRY_AFTER_MS = 1000;
 const MAX_PROPERTY_BYTES = 32768;
 const PAGE_SIZE = 100;
+const SPACES_PAGE_SIZE = 50; // documented max for /project/search
+const SERVER_ERROR_RETRY_DELAY_MS = 500;
 
 function parseRetryAfter(header: string | null): number {
   if (header === null) return DEFAULT_RETRY_AFTER_MS;
@@ -69,6 +71,12 @@ export class JiraClient {
     this.authHeader = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`;
     this.fetchFn = options.fetch ?? ((input, init) => fetch(input, init));
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  }
+
+  /** 5xx retries are limited to idempotent calls; POSTs that create things must not be repeated. */
+  private isRetryableOnServerError(method: string, path: string): boolean {
+    if (method === 'GET' || method === 'PUT' || method === 'DELETE') return true;
+    return method === 'POST' && path.split('?')[0] === '/rest/api/3/search/jql';
   }
 
   /** Performs a request with retry policy; returns the raw response for 2xx (and 404 if allowed). */
@@ -105,8 +113,9 @@ export class JiraClient {
         await this.sleep(retryAfterMs);
         continue;
       }
-      if (res.status >= 500 && !serverErrorRetried) {
+      if (res.status >= 500 && !serverErrorRetried && this.isRetryableOnServerError(method, path)) {
         serverErrorRetried = true;
+        await this.sleep(SERVER_ERROR_RETRY_DELAY_MS);
         continue;
       }
       throw new JiraError(`Jira request failed (${res.status}) for ${where}`, res.status);
@@ -130,7 +139,7 @@ export class JiraClient {
       const page = await this.json<{
         values: { key: string; name: string; id: string }[];
         isLast?: boolean;
-      }>('GET', `/rest/api/3/project/search?startAt=${startAt}&maxResults=${PAGE_SIZE}`);
+      }>('GET', `/rest/api/3/project/search?startAt=${startAt}&maxResults=${SPACES_PAGE_SIZE}`);
       for (const p of page.values) spaces.push({ key: p.key, name: p.name, id: p.id });
       if (page.isLast !== false || page.values.length === 0) break;
       startAt += page.values.length;
@@ -197,6 +206,7 @@ export class JiraClient {
 
   async setProperty(issueKey: string, propKey: string, value: unknown): Promise<void> {
     const serialized = JSON.stringify(value);
+    if (serialized === undefined) throw new JiraError('property value is undefined');
     if (Buffer.byteLength(serialized, 'utf8') > MAX_PROPERTY_BYTES) {
       throw new JiraError('property too large');
     }

@@ -147,6 +147,56 @@ describe('JiraClient', () => {
     expect(calls).toBe(2);
   });
 
+  it('retries a 5xx on getIssue once after sleep(500)', async () => {
+    let calls = 0;
+    server.use(
+      http.get(`${BASE}/rest/api/3/issue/A-1`, () => {
+        calls++;
+        if (calls === 1) return new HttpResponse(null, { status: 502 });
+        return HttpResponse.json({ key: 'A-1', id: '1', fields: {} });
+      }),
+    );
+    const { client, sleep } = makeClient();
+    await expect(client.getIssue('A-1', ['summary'])).resolves.toMatchObject({ key: 'A-1' });
+    expect(calls).toBe(2);
+    expect(sleep).toHaveBeenCalledWith(500);
+  });
+
+  it('does not retry a 5xx on non-idempotent POSTs', async () => {
+    let calls = 0;
+    server.use(
+      http.post(`${BASE}/rest/api/3/issue/A-1/comment`, () => {
+        calls++;
+        return new HttpResponse(null, { status: 504 });
+      }),
+    );
+    const { client, sleep } = makeClient();
+    const err = await client.addComment('A-1', { type: 'doc', version: 1, content: [] }).catch((e) => e);
+    expect(err).toBeInstanceOf(JiraError);
+    expect(calls).toBe(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('listSpaces requests pages of 50', async () => {
+    let max: string | null = null;
+    server.use(
+      http.get(`${BASE}/rest/api/3/project/search`, ({ request }) => {
+        max = new URL(request.url).searchParams.get('maxResults');
+        return HttpResponse.json({ values: [], isLast: true });
+      }),
+    );
+    const { client } = makeClient();
+    await client.listSpaces();
+    expect(max).toBe('50');
+  });
+
+  it('setProperty rejects an undefined value before any request', async () => {
+    const { client } = makeClient();
+    const err = await client.setProperty('A-1', 'p', undefined).catch((e) => e);
+    expect(err).toBeInstanceOf(JiraError);
+    expect(err.message).toBe('property value is undefined');
+  });
+
   it('throws JiraAuthError on 401 and 403 without leaking the token', async () => {
     for (const status of [401, 403]) {
       server.use(http.get(`${BASE}/rest/api/3/myself`, () => new HttpResponse(null, { status })));
