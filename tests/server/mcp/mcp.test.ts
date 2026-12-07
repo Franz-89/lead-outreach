@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { MemorySecretStore } from '../../../src/server/config/secrets.js';
 import { EventBus } from '../../../src/server/events/bus.js';
 import { logActivity, readActivity } from '../../../src/server/jira/activity.js';
 import { readExclusions } from '../../../src/server/jira/space-config.js';
@@ -249,5 +250,45 @@ describe('read tools', () => {
     const out = await callTool(h, await tokenOf(h), 'get_thread', { issueKey: 'LO-999' });
     expect(out.isError).toBe(true);
     expect(out.text).not.toMatch(/\n\s+at /);
+  });
+});
+
+describe('fail-closed and audit trace', () => {
+  it('answers 401 when the keyring cannot be read', async () => {
+    class BrokenKeyring extends MemorySecretStore {
+      override async get(): Promise<string | null> {
+        throw new Error('keyring locked');
+      }
+    }
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const h = await makeHarness({ secrets: new BrokenKeyring() });
+      expect((await rpc(h, 'any-token', 'tools/list')).status).toBe(401);
+      expect((await rpc(h, null, 'tools/list')).status).toBe(401);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a failed audit write keeps the action, warns in the result and traces tool and key locally, without secrets', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const token = await tokenOf(h);
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const add = vi.spyOn(h.client, 'addComment').mockRejectedValue(new Error(`boom ${token} segreto-hint`));
+    try {
+      const out = await callTool(h, token, 'pause_space', { spaceKey: 'LO' });
+      expect(out.isError).toBe(false);
+      expect(out.data.paused).toBe(true);
+      expect(out.data.auditWarning).toMatch(/activity-log-failed/);
+      expect(h.runtime.calls).toContain('pause LO');
+      const lines = spy.mock.calls.map((c) => c.join(' '));
+      expect(lines).toContain('mcp audit failed: pause_space LO');
+      expect(lines.join('\n')).not.toContain(token);
+      expect(lines.join('\n')).not.toContain('segreto-hint');
+    } finally {
+      add.mockRestore();
+      spy.mockRestore();
+    }
   });
 });

@@ -13,5 +13,5 @@
     "isolatedModules": true,
     "types": ["node"]
   },
-  "include": ["src", "tests", "bin", "*.config.ts"]
+  "include": ["src", "tests", "*.config.ts"]
 }

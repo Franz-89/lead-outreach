@@ -89,10 +89,10 @@ export function installJira(): Fake {
   return fake;
 }
 
-export async function makeHarness(opts: { jira?: boolean; app?: AppOptions } = {}): Promise<Harness> {
+export async function makeHarness(opts: { jira?: boolean; app?: AppOptions; secrets?: MemorySecretStore } = {}): Promise<Harness> {
   const fake = installJira();
   const db = openDb(':memory:');
-  const secrets = new MemorySecretStore();
+  const secrets = opts.secrets ?? new MemorySecretStore();
   const settings = {
     current: {
       jira: { baseUrl: BASE, email: 'me@example.com' },

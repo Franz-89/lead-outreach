@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import fastifyStatic from '@fastify/static';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { makeHarness, server } from '../api/harness.js';
 
@@ -47,18 +51,63 @@ describe('local-only (Host and Origin check on the whole app)', () => {
     }
   });
 
-  it('outside production the Vite dev origin and host are accepted, so `npm run dev` keeps working', async () => {
-    const h = await makeHarness({ app: { production: false } });
-    const dev = { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173' };
-    expect((await h.inject('GET', '/api/health', undefined, dev)).status).toBe(200);
-    expect((await h.inject('GET', '/api/health', undefined, { host: 'localhost:5173', origin: 'http://localhost:5173' })).status).toBe(200);
+  it('without the dev flag the Vite origin and host are rejected, whatever NODE_ENV is', async () => {
+    const saved = process.env.NODE_ENV;
+    delete process.env.NODE_ENV;
+    try {
+      const h = await makeHarness({ app: { dev: false } });
+      expect((await h.inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5173' })).status).toBe(403);
+      expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:5173' })).status).toBe(403);
+      expect((await h.inject('GET', '/api/settings/mcp', undefined, { origin: 'http://localhost:5173' })).status).toBe(403);
+      expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:4780', origin: 'http://127.0.0.1:4780' })).status).toBe(200);
+    } finally {
+      if (saved !== undefined) process.env.NODE_ENV = saved;
+    }
   });
 
-  it('in production mode the Vite origin and host are rejected', async () => {
-    const h = await makeHarness({ app: { production: true } });
-    expect((await h.inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5173' })).status).toBe(403);
+  it('with LEAD_OUTREACH_DEV the Vite origin (behind the proxy, Host :4780) is accepted, the Vite host never', async () => {
+    const h = await makeHarness({ app: { dev: true } });
+    expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:4780', origin: 'http://127.0.0.1:5173' })).status).toBe(200);
+    expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:4780', origin: 'http://localhost:5173' })).status).toBe(200);
     expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:5173' })).status).toBe(403);
-    expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:4780', origin: 'http://127.0.0.1:4780' })).status).toBe(200);
+    expect((await h.inject('GET', '/api/health', undefined, { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173' })).status).toBe(403);
+    expect((await h.inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5174' })).status).toBe(403);
+  });
+
+  it('the dev flag is read from LEAD_OUTREACH_DEV=1 only', async () => {
+    const saved = process.env.LEAD_OUTREACH_DEV;
+    try {
+      process.env.LEAD_OUTREACH_DEV = '1';
+      expect((await (await makeHarness()).inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5173' })).status).toBe(200);
+      process.env.LEAD_OUTREACH_DEV = 'true';
+      expect((await (await makeHarness()).inject('GET', '/api/health', undefined, { origin: 'http://127.0.0.1:5173' })).status).toBe(403);
+    } finally {
+      if (saved === undefined) delete process.env.LEAD_OUTREACH_DEV;
+      else process.env.LEAD_OUTREACH_DEV = saved;
+    }
+  });
+
+  it('rejects Sec-Fetch-Site: cross-site even with a good Host and no Origin; same-origin and none pass', async () => {
+    const h = await makeHarness();
+    expect((await h.inject('GET', '/api/health', undefined, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await h.inject('GET', '/api/settings/mcp', undefined, { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await h.inject('GET', '/api/health', undefined, { 'sec-fetch-site': 'same-origin' })).status).toBe(200);
+    expect((await h.inject('GET', '/api/health', undefined, { 'sec-fetch-site': 'none' })).status).toBe(200);
+  });
+
+  it('covers the static UI too (fastifyStatic as in production): a foreign Host gets 403', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lo-static-'));
+    try {
+      writeFileSync(join(dir, 'index.html'), '<!doctype html><title>ui</title>');
+      const h = await makeHarness();
+      await h.app.register(fastifyStatic, { root: dir });
+      expect((await h.inject('GET', '/index.html')).status).toBe(200);
+      expect((await h.inject('GET', '/index.html', undefined, { host: 'attacker.test:4780' })).status).toBe(403);
+      expect((await h.inject('GET', '/index.html', undefined, { origin: 'https://evil.example' })).status).toBe(403);
+      expect((await h.inject('GET', '/missing.js', undefined, { host: 'attacker.test:4780' })).status).toBe(403);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('follows the configured port', async () => {

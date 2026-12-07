@@ -71,6 +71,8 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
       });
       return {};
     } catch {
+      // Local trace only: tool and key, never the token, an email text or the hint.
+      console.error(`mcp audit failed: ${tool} ${'issueKey' in target ? target.issueKey : target.spaceKey}`);
       return { auditWarning: 'activity-log-failed: the action was done but could not be written to the Jira activity' };
     }
   }

@@ -33,9 +33,9 @@ function snippets(url: string): Snippet[] {
     {
       id: 'claude-desktop',
       title: 'Claude Desktop',
-      hint: 'Aggiungi questo blocco a claude_desktop_config.json. Il comando lead-outreach-mcp si installa con «npm link» nella cartella del progetto.',
+      hint: 'Aggiungi questo blocco a claude_desktop_config.json e sostituisci il percorso con quello della cartella del progetto (dopo «npm run build»).',
       text: JSON.stringify(
-        { mcpServers: { 'lead-outreach': { command: 'lead-outreach-mcp', env: { LEAD_OUTREACH_MCP_URL: url, LEAD_OUTREACH_MCP_TOKEN: '{token}' } } } },
+        { mcpServers: { 'lead-outreach': { command: 'node', args: ['<cartella del progetto>/dist/server/mcp/bridge.js'], env: { LEAD_OUTREACH_MCP_URL: url, LEAD_OUTREACH_MCP_TOKEN: '{token}' } } } },
         null,
         2,
       ),

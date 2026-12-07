@@ -10,7 +10,7 @@ beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
-const BRIDGE = fileURLToPath(new URL('../../../bin/lead-outreach-mcp.ts', import.meta.url));
+const BRIDGE = fileURLToPath(new URL('../../../src/server/mcp/bridge.ts', import.meta.url));
 
 async function freePort(): Promise<number> {
   const probe = createServer();
@@ -25,11 +25,11 @@ async function connect(url: string, token: string | undefined): Promise<Client> 
   delete env.LEAD_OUTREACH_MCP_TOKEN;
   if (token) env.LEAD_OUTREACH_MCP_TOKEN = token;
   const client = new Client({ name: 'bridge-test', version: '0' });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [BRIDGE], env, stderr: 'pipe' }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: ['--import', 'tsx', BRIDGE], env, stderr: 'pipe' }));
   return client;
 }
 
-describe('bin/lead-outreach-mcp (stdio to HTTP bridge)', () => {
+describe('lead-outreach-mcp bridge (stdio to HTTP, src/server/mcp/bridge.ts)', () => {
   it('forwards initialize, tools/list and tools/call to the running app', async () => {
     const port = await freePort();
     const live = await makeHarness({ app: { port } });

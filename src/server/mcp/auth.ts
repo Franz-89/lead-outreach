@@ -33,12 +33,17 @@ export class McpTokenStore {
     return token;
   }
 
-  /** Constant-time comparison. A missing or malformed candidate is simply false. */
+  /** Constant-time comparison. A missing or malformed candidate, or an unreadable keyring, is simply false. */
   async verify(candidate: string | undefined): Promise<boolean> {
     if (candidate === undefined || candidate === '') return false;
-    const token = await this.get();
-    // Hashing makes both buffers 32 bytes, so the comparison never depends on the length of the candidate.
-    return timingSafeEqual(sha256(candidate), sha256(token));
+    try {
+      const token = await this.get();
+      // Hashing makes both buffers 32 bytes, so the comparison never depends on the length of the candidate.
+      return timingSafeEqual(sha256(candidate), sha256(token));
+    } catch {
+      // The keyring cannot be read: fail closed.
+      return false;
+    }
   }
 
   /** The token of an `Authorization: Bearer …` header, or undefined. */

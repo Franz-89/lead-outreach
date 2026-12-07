@@ -8,6 +8,7 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
-    proxy: { '/api/': 'http://127.0.0.1:4780' },
+    // changeOrigin: the API sees Host 127.0.0.1:4780, so its Host check never has to accept the Vite port.
+    proxy: { '/api/': { target: 'http://127.0.0.1:4780', changeOrigin: true } },
   },
 });

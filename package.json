@@ -7,11 +7,11 @@
     "node": ">=22"
   },
   "bin": {
-    "lead-outreach-mcp": "bin/lead-outreach-mcp.ts"
+    "lead-outreach-mcp": "dist/server/mcp/bridge.js"
   },
   "scripts": {
-    "dev:mock": "cross-env MOCK=1 concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",
-    "dev": "concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",
+    "dev:mock": "cross-env MOCK=1 LEAD_OUTREACH_DEV=1 concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",
+    "dev": "cross-env LEAD_OUTREACH_DEV=1 concurrently -k -n server,web \"tsx watch src/server/index.ts\" \"vite\"",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "cross-env NODE_ENV=production node dist/server/index.js",
     "test": "vitest run --config vitest.config.ts",

@@ -8,8 +8,7 @@
  * The token comes from the environment variable `LEAD_OUTREACH_MCP_TOKEN` (preferred: arguments are visible in the
  * process list) or from `--token`. It is shown in the app, under Impostazioni. Nothing is written to stdout except
  * protocol messages; diagnostics go to stderr and never include the token.
- *
- * Plain Node-compatible TypeScript (type stripping): no enums, no parameter properties.
+ * Compiled with the server (`npm run build`): `package.json` `bin` points at dist/server/mcp/bridge.js.
  */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
