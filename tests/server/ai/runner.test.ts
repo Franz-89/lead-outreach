@@ -8,7 +8,11 @@ import {
   AiRunner,
   AiTimeoutError,
   AiUnavailableError,
+  buildChildEnv,
   checkAi,
+  quoteForCmd,
+  removeDirBestEffort,
+  unwrapClaudeEnvelope,
 } from '../../../src/server/ai/runner.js';
 import { extractFirstJsonObject } from '../../../src/server/ai/json.js';
 
@@ -68,6 +72,30 @@ describe('AiRunner', () => {
     const r = new AiRunner('codex', { command: { file: process.execPath, args: [fake, 'valid', state, '{tmp}'] } });
     await expect(r.run('x', schema, { timeoutMs: 20_000 })).resolves.toMatchObject({ motivo: 'ok' });
   });
+
+  it('prefers out.txt over stdout in codex mode', async () => {
+    const r = new AiRunner('codex', { command: { file: process.execPath, args: [fake, 'codex-like', state, '{tmp}'] } });
+    await expect(r.run('x', schema, { timeoutMs: 20_000 })).resolves.toEqual({ classificazione: 'from-out-txt', motivo: 'file' });
+  });
+
+  it('unwraps the claude result envelope', async () => {
+    await expect(runner('envelope').run('x', schema, { timeoutMs: 20_000 })).resolves.toMatchObject({ motivo: 'env' });
+  });
+
+  it('maps envelope is_error with an auth message to AiUnavailableError', async () => {
+    await expect(runner('envelope-error').run('x', schema, { timeoutMs: 20_000 })).rejects.toBeInstanceOf(AiUnavailableError);
+  });
+
+  it('maps an auth failure on stderr to AiUnavailableError', async () => {
+    await expect(runner('auth-fail').run('x', schema, { timeoutMs: 20_000 })).rejects.toBeInstanceOf(AiUnavailableError);
+  });
+
+  it.runIf(process.platform === 'win32')('runs a .cmd shim through cmd.exe', async () => {
+    const shim = path.resolve('tests/fixtures/fake-ai.cmd');
+    const r = new AiRunner('codex', { command: { file: shim, args: ['valid', state] } });
+    await expect(r.run('x', schema, { timeoutMs: 20_000 })).resolves.toMatchObject({ motivo: 'ok' });
+    expect(calls()).toHaveLength(1);
+  });
 });
 
 describe('checkAi', () => {
@@ -89,5 +117,43 @@ describe('extractFirstJsonObject', () => {
   });
   it('returns undefined when there is none', () => {
     expect(extractFirstJsonObject('nothing')).toBeUndefined();
+  });
+});
+
+describe('helpers', () => {
+  it('unwrapClaudeEnvelope returns the result text, or raw stdout for non-envelopes', () => {
+    expect(unwrapClaudeEnvelope('{"type":"result","result":"hi {}"}')).toBe('hi {}');
+    expect(unwrapClaudeEnvelope('plain')).toBe('plain');
+  });
+
+  it('quoteForCmd rejects dangerous characters and quotes spaces', () => {
+    for (const bad of ['a"b', 'a%b', 'a^b', 'a!b']) expect(() => quoteForCmd(bad)).toThrow();
+    expect(quoteForCmd('a b')).toBe('"a b"');
+    expect(quoteForCmd('abc')).toBe('abc');
+  });
+
+  it('buildChildEnv strips secrets but keeps the provider auth vars', () => {
+    const env = {
+      PATH: '/bin',
+      JIRA_API_TOKEN: 'x',
+      IONOS_PASSWORD: 'x',
+      MY_SECRET: 'x',
+      ANTHROPIC_API_KEY: 'a',
+      CLAUDE_CODE_OAUTH_TOKEN: 'c',
+      OPENAI_API_KEY: 'o',
+      CODEX_HOME: 'h',
+    };
+    expect(Object.keys(buildChildEnv('claude', env)).sort()).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CODEX_HOME', 'PATH']);
+    expect(Object.keys(buildChildEnv('codex', env)).sort()).toEqual(['CODEX_HOME', 'OPENAI_API_KEY', 'PATH']);
+  });
+
+  it('removeDirBestEffort never throws and retries once', async () => {
+    let n = 0;
+    const failing = (() => {
+      n++;
+      return Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }));
+    }) as unknown as typeof import('node:fs/promises').rm;
+    await expect(removeDirBestEffort('x', failing)).resolves.toBeUndefined();
+    expect(n).toBe(2);
   });
 });

@@ -40,8 +40,12 @@ export interface CommandSpec {
  *   exec ... -s read-only    read-only sandbox, in an empty temp dir given with -C
  *   --skip-git-repo-check    the temp dir is not a git repo
  *   --ephemeral              no session files persisted
+ *   -c mcp_servers={}        override: no MCP servers from the user's config.toml
  *   -o {tmp}/out.txt         last agent message is written there
  *   -                        read the instructions from stdin
+ *
+ * Known limitation: the codex read-only sandbox still lets the model READ absolute paths outside
+ * the temp dir (it cannot write or run network tools). claude is therefore the default provider.
  */
 export const DEFAULT_COMMANDS: Record<AiProvider, CommandSpec> = {
   claude: {
@@ -62,6 +66,7 @@ export const DEFAULT_COMMANDS: Record<AiProvider, CommandSpec> = {
       'exec',
       '--skip-git-repo-check',
       '--ephemeral',
+      '-c', 'mcp_servers={}',
       '-s', 'read-only',
       '-C', '{tmp}',
       '-o', '{tmp}/out.txt',
@@ -85,6 +90,34 @@ interface ProcResult {
   stdout: string;
   stderr: string;
   code: number | null;
+}
+
+/** Removes `dir`; never throws (EBUSY / antivirus locks must not mask the real result). */
+export async function removeDirBestEffort(dir: string, rmFn: typeof rm = rm): Promise<void> {
+  for (let i = 0; i < 2; i++) {
+    try {
+      await rmFn(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      return;
+    } catch {
+      // swallow; retry once, then give up
+    }
+  }
+}
+
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE|API_KEY)/i;
+const OWN_AUTH_PREFIXES: Record<AiProvider, string[]> = {
+  claude: ['ANTHROPIC_', 'CLAUDE_'],
+  codex: ['OPENAI_', 'CODEX_'],
+};
+
+/** Environment for the child: inherited, minus secret-looking variables except the provider's own auth. */
+export function buildChildEnv(provider: AiProvider, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) {
+    const own = OWN_AUTH_PREFIXES[provider].some((p) => name.toUpperCase().startsWith(p));
+    if (own || !SECRET_NAME.test(name)) out[name] = value;
+  }
+  return out;
 }
 
 export class AiRunner {
@@ -120,13 +153,13 @@ export class AiRunner {
       }
       throw new AiBadOutputError(`AI output rejected after ${attempts} attempt(s): ${lastError}`);
     } finally {
-      await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirBestEffort(tmp);
     }
   }
 
   private async callOnce(prompt: string, tmp: string, timeoutMs: number): Promise<string> {
     const args = this.command.args.map((a) => a.replaceAll('{tmp}', tmp));
-    const res = await runProcess(this.command.file, args, prompt, tmp, timeoutMs);
+    const res = await runProcess(this.command.file, args, prompt, tmp, timeoutMs, buildChildEnv(this.provider));
     const failure = `${res.stderr}\n${res.stdout}`;
     if (res.code !== 0) {
       if (/log\s?in|not authenticated|unauthori[sz]ed|authentication|api key/i.test(failure)) {
@@ -143,7 +176,7 @@ export class AiRunner {
 }
 
 /** `claude --output-format json` prints an envelope `{type:"result", result:"<model text>", is_error}`. */
-function unwrapClaudeEnvelope(stdout: string): string {
+export function unwrapClaudeEnvelope(stdout: string): string {
   try {
     const env: unknown = JSON.parse(stdout);
     if (env && typeof env === 'object' && (env as { type?: unknown }).type === 'result') {
@@ -170,7 +203,7 @@ export async function checkAi(
   const file = options.command?.file ?? DEFAULT_COMMANDS[provider].file;
   const args = options.versionArgs ?? ['--version'];
   try {
-    const res = await runProcess(file, args, '', tmpdir(), 20_000);
+    const res = await runProcess(file, args, '', tmpdir(), 20_000, buildChildEnv(provider));
     if (res.code !== 0) return { ok: false, error: (res.stderr || res.stdout).trim().slice(0, 300) };
     return { ok: true, version: res.stdout.trim().split(/\r?\n/)[0] };
   } catch (e) {
@@ -200,7 +233,7 @@ export function resolveCommand(name: string, env: NodeJS.ProcessEnv = process.en
   return undefined;
 }
 
-function quoteForCmd(arg: string): string {
+export function quoteForCmd(arg: string): string {
   if (/["%^!]/.test(arg)) throw new Error(`Unsafe argument for cmd.exe: ${arg}`);
   return /[\s&|<>()]/.test(arg) || arg === '' ? `"${arg}"` : arg;
 }
@@ -211,6 +244,7 @@ function runProcess(
   stdin: string,
   cwd: string,
   timeoutMs: number,
+  env: NodeJS.ProcessEnv,
 ): Promise<ProcResult> {
   const resolved = resolveCommand(command);
   if (!resolved) {
@@ -227,7 +261,7 @@ function runProcess(
     const line = `"${[resolved, ...args].map(quoteForCmd).join(' ')}"`;
     child = spawn(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', line], {
       cwd,
-      env: process.env,
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       windowsVerbatimArguments: true,
@@ -235,7 +269,7 @@ function runProcess(
   } else {
     child = spawn(resolved, args, {
       cwd,
-      env: process.env,
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       detached: !isWin, // own process group so the whole tree can be killed on POSIX
@@ -286,7 +320,9 @@ function runProcess(
 function killTree(child: ChildProcess): void {
   if (child.pid === undefined) return;
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {
+      // ignore: the 2 s fallback in runProcess rejects with AiTimeoutError anyway
+    });
   } else {
     try {
       process.kill(-child.pid, 'SIGKILL');
