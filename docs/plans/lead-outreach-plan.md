@@ -94,11 +94,11 @@
   - `health_checks(id PK, mailbox, domain, check, status 'ok'|'warn'|'fail'|'unknown', detail, checkedAt)`
   - `ui_seen(spaceKey, issueKey, seenAt)` per i badge "novità"
 
-- [ ] **Passo 1:** test: `openDb(':memory:')` crea tutte le tabelle; un secondo insert con lo stesso `send_log.messageId` lancia errore
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** scrivere lo schema e generare la migrazione con `drizzle-kit generate`
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: add local sqlite schema`
+- [x] **Passo 1:** test: `openDb(':memory:')` crea tutte le tabelle; un secondo insert con lo stesso `send_log.messageId` lancia errore
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** scrivere lo schema e generare la migrazione con `drizzle-kit generate`
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: add local sqlite schema`
 
 ## Fase 2 — Jira
 

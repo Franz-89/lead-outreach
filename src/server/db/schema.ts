@@ -1,0 +1,76 @@
+import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+/** Timestamps are ISO-8601 UTC strings. */
+
+export const leadsCache = sqliteTable('leads_cache', {
+  issueKey: text('issue_key').primaryKey(),
+  spaceKey: text('space_key').notNull(),
+  email: text('email'),
+  firstName: text('first_name'),
+  lastName: text('last_name'),
+  company: text('company'),
+  language: text('language'),
+  source: text('source'),
+  outreachStatus: text('outreach_status'),
+  nextSendAt: text('next_send_at'),
+  threadMessageIds: text('thread_message_ids', { mode: 'json' }).$type<string[]>(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const sendLog = sqliteTable('send_log', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  mailbox: text('mailbox').notNull(),
+  spaceKey: text('space_key').notNull(),
+  issueKey: text('issue_key').notNull(),
+  recipient: text('recipient').notNull(),
+  messageId: text('message_id').notNull().unique(),
+  kind: text('kind', { enum: ['first', 'followup1', 'followup2', 'reply'] }).notNull(),
+  templateId: text('template_id'),
+  sentAt: text('sent_at').notNull(),
+  result: text('result', { enum: ['sent', 'claimed', 'failed'] }).notNull(),
+});
+
+export const inboundLog = sqliteTable('inbound_log', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  mailbox: text('mailbox').notNull(),
+  uid: integer('uid').notNull(),
+  messageId: text('message_id').notNull().unique(),
+  issueKey: text('issue_key'),
+  kind: text('kind', {
+    enum: ['reply', 'bounce', 'autoreply', 'unsubscribe', 'ignored'],
+  }).notNull(),
+  receivedAt: text('received_at').notNull(),
+  processedAt: text('processed_at').notNull(),
+});
+
+export const queue = sqliteTable('queue', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  spaceKey: text('space_key').notNull(),
+  issueKey: text('issue_key').notNull(),
+  kind: text('kind').notNull(),
+  dueAt: text('due_at').notNull(),
+  payload: text('payload', { mode: 'json' }).$type<Record<string, unknown>>(),
+  state: text('state', { enum: ['pending', 'claimed', 'done', 'cancelled'] })
+    .notNull()
+    .default('pending'),
+});
+
+export const healthChecks = sqliteTable('health_checks', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  mailbox: text('mailbox').notNull(),
+  domain: text('domain').notNull(),
+  check: text('check').notNull(),
+  status: text('status', { enum: ['ok', 'warn', 'fail', 'unknown'] }).notNull(),
+  detail: text('detail'),
+  checkedAt: text('checked_at').notNull(),
+});
+
+export const uiSeen = sqliteTable(
+  'ui_seen',
+  {
+    spaceKey: text('space_key').notNull(),
+    issueKey: text('issue_key').notNull(),
+    seenAt: text('seen_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.spaceKey, t.issueKey] })],
+);
