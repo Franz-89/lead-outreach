@@ -456,16 +456,16 @@
 - Errori: `AiUnavailableError` (comando non trovato o non autenticato), `AiTimeoutError`, `AiBadOutputError`.
 - `checkAi(provider): Promise<{ ok; version?; error? }>` per la configurazione iniziale.
 
-- [ ] **Passo 1:** test con l'eseguibile finto:
+- [x] **Passo 1:** test con l'eseguibile finto:
   - JSON valido → oggetto tipizzato;
   - JSON non valido una volta e poi valido → successo con 2 chiamate;
   - un processo che non termina → `AiTimeoutError` entro `timeoutMs`;
   - comando inesistente → `AiUnavailableError`;
   - la cartella temporanea non esiste più dopo la chiamata
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare con `child_process.spawn`, senza shell
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: sandboxed ai cli runner`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare con `child_process.spawn`, senza shell
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: sandboxed ai cli runner`
 
 ### Task 6.2: Generazione dei template e traduzioni
 
