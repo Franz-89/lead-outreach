@@ -1,0 +1,57 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { loadSettings, saveSettings } from '../../../src/server/config/local-settings.js';
+import { makeTempDir } from './helpers.js';
+
+const cleanups: Array<() => void> = [];
+afterEach(() => cleanups.splice(0).forEach((c) => c()));
+function temp(): string {
+  const t = makeTempDir();
+  cleanups.push(t.cleanup);
+  return t.dir;
+}
+
+const mailbox = {
+  address: 'a@example.it',
+  displayName: 'A',
+  firstUseDate: '2026-12-01',
+};
+
+describe('local settings', () => {
+  it('returns defaults when the file is missing', () => {
+    expect(loadSettings(temp())).toEqual({ ai: { provider: 'claude' }, mailboxes: [] });
+  });
+  it('round-trips and applies IONOS defaults to mailboxes', () => {
+    const dir = temp();
+    const saved = saveSettings(
+      { ai: { provider: 'codex' }, mailboxes: [mailbox], jira: { baseUrl: 'https://x.atlassian.net', email: 'me@x.it' } },
+      dir,
+    );
+    expect(saved.mailboxes[0]).toMatchObject({
+      smtpHost: 'smtp.ionos.it',
+      smtpPort: 465,
+      imapHost: 'imap.ionos.it',
+      imapPort: 993,
+    });
+    expect(loadSettings(dir)).toEqual(saved);
+  });
+  it('rejects unknown keys such as a password on load', () => {
+    const dir = temp();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({ ai: { provider: 'claude' }, mailboxes: [{ ...mailbox, password: 'secret' }] }),
+    );
+    expect(() => loadSettings(dir)).toThrow();
+  });
+  it('rejects unknown keys on save and writes nothing', () => {
+    const dir = temp();
+    expect(() => saveSettings({ ai: { provider: 'claude' }, mailboxes: [], token: 'x' } as never, dir)).toThrow();
+    expect(() => readFileSync(join(dir, 'settings.json'))).toThrow();
+  });
+  it('rejects an invalid provider and non-ISO firstUseDate', () => {
+    expect(() => saveSettings({ ai: { provider: 'gpt' } } as never, temp())).toThrow();
+    expect(() => saveSettings({ ai: { provider: 'claude' }, mailboxes: [{ ...mailbox, firstUseDate: 'yesterday' }] }, temp())).toThrow();
+  });
+});

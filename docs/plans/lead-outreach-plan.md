@@ -73,11 +73,11 @@
   - `SecretStore` con `get(key: string): Promise<string|null>`, `set(key, value)`, `delete(key)`; chiavi `jira-token`, `mailbox:{address}`; implementazione `KeyringSecretStore` e `MemorySecretStore` per i test
   - `LocalSettings` (zod): `{ jira?: { baseUrl: string; email: string }; ai: { provider: 'claude'|'codex' }; mailboxes: MailboxLocal[] }`, dove `MailboxLocal = { address; displayName; smtpHost; smtpPort; imapHost; imapPort; firstUseDate: string /* ISO date */ }`. Caricamento e salvataggio in `dataDir()/settings.json`. Valori IONOS predefiniti: `smtp.ionos.it:465`, `imap.ionos.it:993`
 
-- [ ] **Passo 1:** test: `getMachine` restituisce lo stesso id a due chiamate e uno diverso con un `dataDir` diverso; `MemorySecretStore` set/get/delete; `loadSettings` su file assente restituisce i valori predefiniti; un file con password nei campi viene rifiutato da zod (`strict`)
-- [ ] **Passo 2:** eseguire i test → FALLISCONO
-- [ ] **Passo 3:** implementare
-- [ ] **Passo 4:** test → PASSANO
-- [ ] **Passo 5:** commit `feat: add local settings, machine identity and secret store`
+- [x] **Passo 1:** test: `getMachine` restituisce lo stesso id a due chiamate e uno diverso con un `dataDir` diverso; `MemorySecretStore` set/get/delete; `loadSettings` su file assente restituisce i valori predefiniti; un file con password nei campi viene rifiutato da zod (`strict`)
+- [x] **Passo 2:** eseguire i test → FALLISCONO
+- [x] **Passo 3:** implementare
+- [x] **Passo 4:** test → PASSANO
+- [x] **Passo 5:** commit `feat: add local settings, machine identity and secret store`
 
 ### Task 1.3: Database locale
 
