@@ -4,7 +4,7 @@ import type { SpaceConfig } from '../jira/space-config.js';
 /** ISO 3166 alpha-2 -> language. Multilingual countries (CH, BE, ...) are deliberately absent. */
 const COUNTRY_CODE_LANGUAGE: Record<string, string> = {
   it: 'it', de: 'de', at: 'de', fr: 'fr', es: 'es', pt: 'pt', nl: 'nl', pl: 'pl', ro: 'ro',
-  gb: 'en', us: 'en', br: 'pt', mx: 'es', ar: 'es',
+  gb: 'en', uk: 'en', us: 'en', br: 'pt', mx: 'es', ar: 'es',
 };
 
 /** Italian/English country names (lowercase, no accents) -> language. */

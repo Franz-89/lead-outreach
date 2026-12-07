@@ -9,8 +9,8 @@ export const templateSchema = z.object({
   spaceKey: z.string().min(1),
   language: z.string().regex(/^[a-z]{2}$/),
   kind: z.enum(TEMPLATE_KINDS),
-  subject: z.string().min(1),
-  body: z.string().min(1),
+  subject: z.string().min(1).max(200),
+  body: z.string().min(1).max(3000),
   createdAt: z.string().min(1),
   disabled: z.boolean().optional(),
 });

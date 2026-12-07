@@ -3,6 +3,9 @@ import { readChunked, writeChunked } from '../jira/chunked-property.js';
 import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.js';
 import { TEMPLATE_KINDS, templateSchema, type Template, type TemplateKind } from './model.js';
 
+/** Worst case 3200 chars of 3-byte UTF-8 (~9.8 KB) per template: 3 per chunk stays under Jira's 32768-byte property limit. */
+const PER_CHUNK = 3;
+
 const propertyKey = (language: string, kind: TemplateKind) => `lead-outreach.templates.${language}.${kind}`;
 
 export class TemplateStore {
@@ -31,6 +34,7 @@ export class TemplateStore {
         issueKey,
         propertyKey(language, kind),
         parsed.filter((t) => t.kind === kind),
+        PER_CHUNK,
       );
     }
   }

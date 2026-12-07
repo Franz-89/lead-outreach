@@ -56,4 +56,26 @@ describe('TemplateStore', () => {
     await expect(store.save('LO', 'it', [make('first', 'de')])).rejects.toThrow(/does not belong/);
     await expect(store.save('LO', 'it', [make('first', 'it', 'XX')])).rejects.toThrow(/does not belong/);
   });
+
+  it('keeps every property under the Jira 32768-byte limit with 200 maximum-length multi-byte templates', async () => {
+    const store = new TemplateStore(client);
+    const big = (): Template => ({
+      ...make('first'),
+      subject: '€'.repeat(200),
+      body: 'àè€'.repeat(1000),
+    });
+    const templates = Array.from({ length: 200 }, big);
+    await store.save('LO', 'it', templates);
+    const props = fake.issues[0]!.properties;
+    for (const [key, value] of props) {
+      expect(Buffer.byteLength(JSON.stringify(value), 'utf8'), key).toBeLessThanOrEqual(32768);
+    }
+    expect(await store.list('LO', 'it', 'first')).toHaveLength(200);
+  });
+
+  it('rejects over-long subject or body', async () => {
+    const store = new TemplateStore(client);
+    await expect(store.save('LO', 'it', [{ ...make('first'), subject: 'x'.repeat(201) }])).rejects.toThrow();
+    await expect(store.save('LO', 'it', [{ ...make('first'), body: 'x'.repeat(3001) }])).rejects.toThrow();
+  });
 });

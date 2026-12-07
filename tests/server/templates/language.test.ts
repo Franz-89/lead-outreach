@@ -12,6 +12,8 @@ describe('resolveLanguage', () => {
     expect(r('a@b.com', { country: 'DE' })).toBe('de');
     expect(r('a@b.com', { country: 'Germania' })).toBe('de');
     expect(r('a@b.com', { country: 'Regno Unito' })).toBe('en');
+    expect(r('a@b.com', { country: 'UK' })).toBe('en');
+    expect(r('a@b.com', { country: 'GB' })).toBe('en');
     expect(r('a@b.com', { country: 'Espana' })).toBe('it'); // unknown name -> default
   });
   it('skips multilingual countries to the TLD rule', () => {
