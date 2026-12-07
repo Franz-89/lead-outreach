@@ -45,7 +45,9 @@ describe('mock app', () => {
     const lights = mailboxes.map((m: { light: string; manuallyUnblocked: boolean }) => `${m.light}${m.manuallyUnblocked ? '*' : ''}`);
     expect(lights.sort()).toEqual(['green', 'red', 'red*', 'yellow']);
 
-    expect((await get('/api/spaces/HCASA/badges')).daApprovare).toBe(3);
+    expect((await get('/api/spaces/HCASA/badges')).daApprovare).toBe(2); // 3 drafts, one already approved
+    const drafts = (await get('/api/spaces/HCASA/conversations?filter=da_approvare')).conversations as { draftApproved: boolean }[];
+    expect(drafts.map((d) => d.draftApproved).sort()).toEqual([false, false, true]);
     const failed = (await get('/api/spaces/STILO/jobs')).jobs[0];
     expect(failed).toMatchObject({ state: 'failed', error: 'nessun template di partenza' });
 

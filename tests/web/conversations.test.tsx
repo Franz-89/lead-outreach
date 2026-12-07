@@ -9,9 +9,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const lead = (n: number, company: string, status = 'da approvare') => ({
+const lead = (n: number, company: string, status = 'da approvare', draftApproved = false) => ({
   issueKey: `HCASA-${n}`, spaceKey: 'HCASA', email: `c${n}@example.it`, firstName: 'Nome', lastName: `Cognome${n}`, company,
-  language: 'it', country: 'IT', source: null, status, nextSendAt: null, seen: false,
+  language: 'it', country: 'IT', source: null, status, nextSendAt: null, seen: false, draftApproved,
 });
 
 describe('bulk approval of drafts', () => {
@@ -78,5 +78,27 @@ describe('thread detail', () => {
     expect(events).toHaveLength(1);
     expect(events[0]!.textContent).toContain('Invio non confermato');
     expect(screen.getAllByRole('listitem', { name: /Email inviata/ })).toHaveLength(1);
+  });
+});
+
+describe('already approved drafts', () => {
+  it('show the "Approvata – in attesa di invio" chip and are skipped by "Seleziona tutte le bozze"', async () => {
+    const { calls } = mockFetch({
+      'GET /api/spaces/HCASA/conversations?filter=da_approvare': {
+        conversations: [lead(2, 'Arredi Bianchi'), lead(3, 'Casa Ferrari', 'da approvare', true), lead(4, 'Collins Home')],
+      },
+      'POST /api/drafts/approve': { approved: 2, results: [{ issueKey: 'HCASA-2', ok: true }, { issueKey: 'HCASA-4', ok: true }], sendsFromThisPc: { HCASA: true } },
+    });
+    render(<Conversations spaceKey="HCASA" filter="da_approvare" />);
+
+    await screen.findByRole('checkbox', { name: 'Seleziona Arredi Bianchi' });
+    expect(screen.getByText('Approvata – in attesa di invio')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Seleziona Casa Ferrari' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Seleziona tutte le bozze/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approva selezionate (2)' }));
+    await waitFor(() => expect(calls.some((c) => c.path === '/api/drafts/approve')).toBe(true));
+    const body = calls.find((c) => c.path === '/api/drafts/approve')!.body as { issueKeys: string[] };
+    expect(body.issueKeys).toEqual(['HCASA-2', 'HCASA-4']);
   });
 });

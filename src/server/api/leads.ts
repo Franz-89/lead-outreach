@@ -26,13 +26,15 @@ export interface LeadSummary {
   nextSendAt: string | null;
   /** True once the conversation was opened in the UI (ui_seen). */
   seen: boolean;
+  /** Only for `da approvare`: the draft in Jira is already approved and waits for the queue. */
+  draftApproved: boolean;
 }
 
 export function seenKeys(db: Db, spaceKey: string): Set<string> {
   return new Set(db.select({ k: uiSeen.issueKey }).from(uiSeen).where(eq(uiSeen.spaceKey, spaceKey)).all().map((r) => r.k));
 }
 
-export function leadSummary(row: LeadRow, seen: Set<string>): LeadSummary {
+export function leadSummary(row: LeadRow, seen: Set<string>, draftApproved = false): LeadSummary {
   return {
     issueKey: row.issueKey,
     spaceKey: row.spaceKey,
@@ -46,6 +48,7 @@ export function leadSummary(row: LeadRow, seen: Set<string>): LeadSummary {
     status: row.outreachStatus ?? 'da contattare',
     nextSendAt: row.nextSendAt,
     seen: seen.has(row.issueKey),
+    draftApproved,
   };
 }
 

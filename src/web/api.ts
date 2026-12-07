@@ -76,6 +76,7 @@ export interface LeadSummary {
   status: string;
   nextSendAt: string | null;
   seen: boolean;
+  draftApproved: boolean;
 }
 
 export interface ThreadMessage {

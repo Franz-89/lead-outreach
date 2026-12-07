@@ -18,6 +18,27 @@ export const CONVERSATION_FILTERS = {
 
 const listQuery = z.object({ filter: z.enum(Object.keys(CONVERSATION_FILTERS) as [keyof typeof CONVERSATION_FILTERS, ...(keyof typeof CONVERSATION_FILTERS)[]]).optional() });
 
+/**
+ * The issue keys among `rows` in `da approvare` whose draft in Jira is already approved. Jira is the truth
+ * across PCs, so the drafts are read live, at most 5 at a time; an unreadable draft counts as not approved.
+ */
+async function approvedDraftKeys(deps: ApiDeps, rows: { issueKey: string; status: string | null }[]): Promise<Set<string>> {
+  const todo = rows.filter((r) => r.status === 'da approvare').map((r) => r.issueKey);
+  const approved = new Set<string>();
+  if (todo.length === 0) return approved;
+  const client = deps.jira();
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < todo.length) {
+      const key = todo[next++]!;
+      const draft = await readDraft(client, key).catch(() => null);
+      if (draft?.approved) approved.add(key);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, todo.length) }, worker));
+  return approved;
+}
+
 export const conversationRoutes =
   (deps: ApiDeps): FastifyPluginAsync =>
   async (app) => {
@@ -37,7 +58,8 @@ export const conversationRoutes =
         // Leads that were never contacted are not conversations.
         .filter((r) => filter !== undefined || (r.outreachStatus ?? 'da contattare') !== 'da contattare');
       const seen = seenKeys(deps.db, key);
-      return { conversations: rows.map((r) => leadSummary(r, seen)) };
+      const approved = await approvedDraftKeys(deps, rows.map((r) => ({ issueKey: r.issueKey, status: r.outreachStatus })));
+      return { conversations: rows.map((r) => leadSummary(r, seen, approved.has(r.issueKey))) };
     });
 
     app.get('/conversations/:issueKey', async (req) => {
@@ -47,7 +69,7 @@ export const conversationRoutes =
       const client = deps.jira();
       const [messages, draft] = await Promise.all([readThread(client, issueKey), readDraft(client, issueKey)]);
       return {
-        lead: leadSummary(row, seenKeys(deps.db, row.spaceKey)),
+        lead: leadSummary(row, seenKeys(deps.db, row.spaceKey), draft?.approved === true && row.outreachStatus === 'da approvare'),
         messages,
         draft: draft
           ? {
@@ -84,8 +106,9 @@ export const conversationRoutes =
         .where(eq(leadsCache.spaceKey, key))
         .all();
       const seen = seenKeys(deps.db, key);
+      const approved = await approvedDraftKeys(deps, rows);
       return {
-        daApprovare: rows.filter((r) => r.status === 'da approvare').length,
+        daApprovare: rows.filter((r) => r.status === 'da approvare' && !approved.has(r.issueKey)).length,
         richiedeAttenzione: rows.filter((r) => r.status === 'richiede attenzione').length,
         concluseNuove: rows.filter((r) => r.status === 'conclusa' && !seen.has(r.issueKey)).length,
       };

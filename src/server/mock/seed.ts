@@ -140,7 +140,7 @@ const HCASA_LEADS: Lead[] = [
       { dir: 'out', at: ago(5, 10, 31), subject: 'A quick question for Collins Home Interiors', body: 'Good morning,\n\nI work with Hermes Casa and I am writing to see whether your shops could use a simpler, more punctual supply of home goods. We offer a stable price list and one contact person.\n\nWould you tell me if you are the right person?\n\nTommaso\nHermes Casa' },
       { dir: 'in', at: ago(1, 9, 12), subject: 'Re: A quick question for Collins Home Interiors', body: 'Hello Tommaso, yes please send the catalogue and your minimum order. Also: do you ship to the UK after Brexit?\n\nPeter' },
     ],
-    draft: { subject: 'Re: A quick question for Collins Home Interiors', body: 'Hello Peter,\n\nthank you for your reply. I will send the catalogue today. The minimum order is one pallet and we do ship to the UK, with the customs paperwork handled by our carrier.\n\nBest regards\nTommaso\nHermes Casa', language: 'en', createdAt: ago(1, 9, 40) },
+    draft: { subject: 'Re: A quick question for Collins Home Interiors', body: 'Hello Peter,\n\nthank you for your reply. I will send the catalogue today. The minimum order is one pallet and we do ship to the UK, with the customs paperwork handled by our carrier.\n\nBest regards\nTommaso\nHermes Casa', language: 'en', approved: true, createdAt: ago(1, 9, 40) },
   },
   {
     first: 'Paolo', last: 'Greco', company: 'Greco Arredi', email: 'p.greco@grecoarredi.example', language: 'it', country: 'IT', source: 'Elenco camera di commercio', status: 'richiede attenzione',

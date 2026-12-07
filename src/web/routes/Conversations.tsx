@@ -40,7 +40,7 @@ export function Conversations({ spaceKey, filter, issueKey, onChanged }: Props) 
   }, [spaceKey, filter]);
 
   const rows = list.data ?? [];
-  const approvable = useMemo(() => rows.filter((r) => r.status === 'da approvare'), [rows]);
+  const approvable = useMemo(() => rows.filter((r) => r.status === 'da approvare' && !r.draftApproved), [rows]);
   const allSelected = approvable.length > 0 && approvable.every((r) => selected.has(r.issueKey));
 
   const toggle = (key: string) =>
@@ -139,7 +139,7 @@ function Row({ row, spaceKey, filter, current, checked, onToggle }: { row: LeadS
   const name = row.company ?? leadName(row);
   return (
     <li className="conv-item" aria-current={current ? 'true' : undefined}>
-      {row.status === 'da approvare' && (
+      {row.status === 'da approvare' && !row.draftApproved && (
         <span className="select">
           <input type="checkbox" aria-label={`Seleziona ${name}`} checked={checked} onChange={onToggle} />
         </span>
@@ -147,7 +147,7 @@ function Row({ row, spaceKey, filter, current, checked, onToggle }: { row: LeadS
       <Link to={path(['spazi', spaceKey, 'conversazioni', row.issueKey], { filtro: filter })} className="conv-link">
         <span className="conv-title">
           <span className={!row.seen && row.status === 'conclusa' ? 'unseen' : undefined}>{name}</span>
-          <StatusChip status={row.status} />
+          {row.status === 'da approvare' && row.draftApproved ? <span className="chip chip-info">Approvata – in attesa di invio</span> : <StatusChip status={row.status} />}
         </span>
         <span className="muted small">
           {leadName(row)} · <span className="mono">{row.issueKey}</span>

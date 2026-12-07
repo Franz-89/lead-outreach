@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { jobs } from '../../../src/server/db/schema.js';
-import { makeHarness, server } from './harness.js';
+import { draftOf, makeHarness, server } from './harness.js';
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
@@ -42,6 +42,21 @@ describe('routes that the web interface needs', () => {
     const res = await h.inject('GET', '/api/setup/fields');
     expect(res.status).toBe(200);
     expect(res.json.fields).toEqual([{ id: expect.stringMatching(/^customfield_/), name: 'Email contatto', custom: true }]);
+  });
+
+  it('the list flags drafts already approved in Jira (draftApproved) and the badge does not count them', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const open = h.seedLead({ status: 'da approvare', draft: draftOf() });
+    const approved = h.seedLead({ status: 'da approvare', draft: draftOf({ approved: true }) });
+    const noDraft = h.seedLead({ status: 'da approvare' });
+    h.seedLead({ status: 'conclusa' });
+    const list = (await h.inject('GET', '/api/spaces/LO/conversations?filter=da_approvare')).json.conversations as { issueKey: string; draftApproved: boolean }[];
+    const flag = (k: string) => list.find((x) => x.issueKey === k)!.draftApproved;
+    expect([flag(open.key), flag(approved.key), flag(noDraft.key)]).toEqual([false, true, false]);
+    expect((await h.inject('GET', '/api/spaces/LO/badges')).json.daApprovare).toBe(2);
+    const all = (await h.inject('GET', '/api/spaces/LO/conversations')).json.conversations as { status: string; draftApproved: boolean }[];
+    expect(all.filter((x) => x.status !== 'da approvare').every((x) => x.draftApproved === false)).toBe(true);
   });
 
   it('GET /spaces reports whether the lease was handed over from this PC', async () => {
