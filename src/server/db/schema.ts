@@ -95,3 +95,9 @@ export const mailboxState = sqliteTable('mailbox_state', {
   lastUid: integer('last_uid').notNull().default(0),
   uidValidity: text('uid_validity'),
 });
+
+/** First transient failure of a message still being retried, so a stuck message is escalated after 24 h. */
+export const inboundRetry = sqliteTable('inbound_retry', {
+  messageId: text('message_id').primaryKey(),
+  firstFailedAt: text('first_failed_at').notNull(),
+});

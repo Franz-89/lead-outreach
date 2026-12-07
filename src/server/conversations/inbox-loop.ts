@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import { simpleParser } from 'mailparser';
-import { ZodError } from 'zod';
 import { analyzeReply, type ReplyAnalysis } from '../ai/reply-analysis.js';
 import type { AiLike } from '../ai/template-gen.js';
 import type { MailboxLocal } from '../config/local-settings.js';
 import type { Db } from '../db/index.js';
-import { inboundLog, leadsCache, mailboxState, queue, sendLog } from '../db/schema.js';
+import { inboundLog, inboundRetry, leadsCache, mailboxState, queue, sendLog } from '../db/schema.js';
 import { adfToText, findPanelMarker } from '../jira/adf.js';
 import { logActivity } from '../jira/activity.js';
 import { JiraError, type JiraClient } from '../jira/client.js';
@@ -88,11 +87,32 @@ interface Origin {
   recipient: string;
 }
 
-/** Errors that will not go away by themselves. Network, 5xx, auth and rate-limit errors are transient. */
-function isPermanent(err: unknown): boolean {
-  if (err instanceof ZodError) return true;
-  if (err instanceof JiraError && err.status !== undefined) {
-    return err.status >= 400 && err.status < 500 && ![401, 403, 408, 429].includes(err.status);
+const NETWORK_CODES = new Set([
+  'ECONNRESET', 'ETIMEDOUT', 'ETIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNABORTED', 'EPIPE',
+  'ENETUNREACH', 'EHOSTUNREACH', 'NoConnection', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+/** A transient failure is retried for at most this long before the message is flagged for a person. */
+const MAX_TRANSIENT_MS = 24 * 60 * 60 * 1000;
+
+function errorCode(err: unknown): string | undefined {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/**
+ * Transient = network-level failures (fetch, sockets, DNS, timeouts, IMAP connection) and Jira HTTP
+ * 5xx, 429, 408 and 401. Everything else (403, other 4xx, parse errors, bugs, unknown) is permanent.
+ */
+function isTransient(err: unknown): boolean {
+  if (err instanceof JiraError) {
+    const st = err.status;
+    return st !== undefined && (st >= 500 || st === 429 || st === 408 || st === 401);
+  }
+  if (err instanceof Error) {
+    if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
+    const code = errorCode(err) ?? errorCode((err as { cause?: unknown }).cause);
+    if (code && NETWORK_CODES.has(code)) return true;
+    if (err instanceof TypeError) return err.message === 'fetch failed';
   }
   return false;
 }
@@ -350,12 +370,23 @@ export class InboxLoop {
       }
       this.record(ctx, uid, key, kind, row.issueKey, receivedAt);
       this.attempts.delete(key);
+      db.delete(inboundRetry).where(eq(inboundRetry.messageId, key)).run();
       return 'done';
     } catch (err) {
-      // Transient errors (network, 5xx, auth, rate limit) never count: the message waits for the next pass.
-      if (!isPermanent(err)) {
-        ctx.result.warnings.push(`${ctx.address} uid ${uid}: ${message(err)} (will retry)`);
-        return 'retry';
+      // Transient errors do not count as attempts, but only for 24 hours: a stuck message must not stall the mailbox.
+      if (isTransient(err)) {
+        const nowIso = this.now().toUTC().toISO()!;
+        const first = db.select().from(inboundRetry).where(eq(inboundRetry.messageId, key)).get();
+        if (!first) db.insert(inboundRetry).values({ messageId: key, firstFailedAt: nowIso }).run();
+        const since = first ? DateTime.fromISO(first.firstFailedAt) : this.now();
+        if (this.now().toMillis() - since.toMillis() <= MAX_TRANSIENT_MS) {
+          ctx.result.warnings.push(`${ctx.address} uid ${uid}: ${message(err)} (will retry)`);
+          return 'retry';
+        }
+        this.attempts.delete(key);
+        db.delete(inboundRetry).where(eq(inboundRetry.messageId, key)).run();
+        await this.flagFailed(ctx, uid, key, target, err);
+        return 'done';
       }
       const tries = (this.attempts.get(key) ?? 0) + 1;
       this.attempts.set(key, tries);
@@ -377,7 +408,7 @@ export class InboxLoop {
     target: { cfg: SpaceConfig; origin: Origin } | undefined,
     err: unknown,
   ): Promise<void> {
-    const reason = `${ctx.address} uid ${uid}: given up after ${MAX_ATTEMPTS} attempts: ${message(err)}`;
+    const reason = `${ctx.address} uid ${uid}: given up: ${message(err)}`;
     ctx.result.warnings.push(reason);
     if (target) {
       const { client, db } = this.deps;

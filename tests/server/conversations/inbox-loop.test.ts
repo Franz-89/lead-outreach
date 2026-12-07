@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { ZodType } from 'zod';
 import { createDraftSource, readDraft, approveDraft, discardDraft, saveDraft } from '../../../src/server/conversations/drafts.js';
 import { InboxLoop, type InboxImap, type InboxLoopDeps } from '../../../src/server/conversations/inbox-loop.js';
-import { inboundLog, leadsCache, mailboxState, queue, sendLog } from '../../../src/server/db/schema.js';
+import { inboundLog, inboundRetry, leadsCache, mailboxState, queue, sendLog } from '../../../src/server/db/schema.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
 import { JiraClient } from '../../../src/server/jira/client.js';
 import { readExclusions, spaceConfigSchema, type SpaceConfig } from '../../../src/server/jira/space-config.js';
@@ -88,6 +88,7 @@ interface Harness {
   onBounce: ReturnType<typeof vi.fn>;
   leaseHeld: { current: boolean };
   aiAnswer: { current: unknown | Error };
+  clock: { current: DateTime };
   config: SpaceConfig;
   issue: ReturnType<typeof fake.addIssue>;
 }
@@ -107,6 +108,7 @@ function harness(opts: { autoMode?: boolean; status?: string; extra?: Partial<In
   db.insert(leadsCache)
     .values({ issueKey: issue.key, spaceKey: 'LO', email: 'mario@example.it', outreachStatus: opts.status ?? 'primo contatto inviato', updatedAt: '2026-12-01T00:00:00.000Z' })
     .run();
+  const clock = { current: NOW };
   const imap = new FakeImap();
   const prompts: string[] = [];
   const aiAnswer: { current: unknown | Error } = { current: { classificazione: 'interessato', motivo: 'interested', bozza: 'Grazie, restiamo a disposizione.' } };
@@ -140,12 +142,12 @@ function harness(opts: { autoMode?: boolean; status?: string; extra?: Partial<In
         ? { settings: { address: MAILBOX, displayName: 'Sales Acme', smtpHost: 's', smtpPort: 465, imapHost: 'i', imapPort: 993, firstUseDate: '2026-12-01' }, imap }
         : undefined,
     ai,
-    now: () => NOW,
+    now: () => clock.current,
     requeue,
     onBounce,
     ...opts.extra,
   });
-  return { db, imap, loop, prompts, requeue, onBounce, leaseHeld, aiAnswer, config, issue };
+  return { db, imap, loop, prompts, requeue, onBounce, leaseHeld, aiAnswer, clock, config, issue };
 }
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
@@ -436,6 +438,54 @@ describe('InboxLoop', () => {
     await h.loop.tick();
     expect(h.db.select().from(inboundLog).all().map((r) => r.kind)).toEqual(['reply']);
     expect(await readDraft(client, h.issue.key)).not.toBeNull();
+  });
+
+  it('a TypeError is permanent: it reaches failed after 3 attempts', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
+    const spy = vi.spyOn(client, 'getIssue').mockRejectedValue(new TypeError("Cannot read properties of undefined (reading 'x')"));
+    try {
+      await h.loop.tick();
+      await h.loop.tick();
+      expect(h.db.select().from(inboundLog).all()).toEqual([]);
+      await h.loop.tick();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.db.select().from(inboundLog).all().map((r) => r.kind)).toEqual(['failed']);
+    expect(status(h)).toBe('richiede attenzione');
+  });
+
+  it('a 403 is permanent', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }];
+    server.use(http.get(`${BASE}/rest/api/3/issue/:key`, () => new HttpResponse(null, { status: 403 })));
+    await h.loop.tick();
+    await h.loop.tick();
+    await h.loop.tick();
+    expect(h.db.select().from(inboundLog).all().map((r) => r.kind)).toEqual(['failed']);
+  });
+
+  it('a network error still retrying after 24 hours is flagged failed and the cursor moves on', async () => {
+    const h = harness();
+    h.imap.messages = [{ uid: 1, raw: fixture('reply-long-quote-it.eml') }, { uid: 2, raw: fixture('out-of-office.eml') }];
+    const spy = vi.spyOn(client, 'getIssue').mockRejectedValue(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } }));
+    try {
+      for (let i = 0; i < 5; i++) {
+        const r = await h.loop.tick();
+        expect(r.warnings[0]).toContain('will retry');
+      }
+      expect(h.db.select().from(inboundLog).all()).toEqual([]);
+      expect(h.db.select().from(inboundRetry).all()).toHaveLength(1);
+      h.clock.current = NOW.plus({ hours: 25 });
+      await h.loop.tick();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.db.select().from(inboundLog).all().map((r) => [r.uid, r.kind])).toContainEqual([1, 'failed']);
+    expect(status(h)).toBe('richiede attenzione');
+    expect(h.db.select().from(mailboxState).get()!.lastUid).toBeGreaterThanOrEqual(1);
+    expect(h.db.select().from(inboundRetry).all().map((r) => r.messageId)).not.toContain('<reply-1@example.it>');
   });
 
   it('a message skipped because the lease is not held is processed once the lease is back', async () => {
