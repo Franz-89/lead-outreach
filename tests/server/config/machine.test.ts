@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { hostname } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 import { getMachine } from '../../../src/server/config/machine.js';
@@ -23,5 +25,19 @@ describe('getMachine', () => {
     const m = getMachine(temp());
     expect(m.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     expect(m.name).toBe(hostname());
+  });
+});
+
+describe('getMachine with an existing invalid file', () => {
+  it.each([
+    ['malformed JSON', '{not json'],
+    ['wrong shape', JSON.stringify({ id: 'not-a-uuid' })],
+    ['missing id', JSON.stringify({})],
+  ])('throws naming the file and leaves it untouched (%s)', (_label, content) => {
+    const dir = temp();
+    const file = join(dir, 'machine.json');
+    writeFileSync(file, content);
+    expect(() => getMachine(dir)).toThrow(/machine\.json/);
+    expect(readFileSync(file, 'utf8')).toBe(content);
   });
 });

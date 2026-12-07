@@ -23,15 +23,25 @@ export class MemorySecretStore implements SecretStore {
   }
 }
 
-/** OS keyring (Windows Credential Manager / macOS Keychain), service `lead-outreach`. */
+/** OS keyring (Windows Credential Manager / macOS Keychain). */
 export class KeyringSecretStore implements SecretStore {
+  constructor(private readonly service: string = SERVICE_NAME) {}
+
   async get(key: string): Promise<string | null> {
-    return new Entry(SERVICE_NAME, key).getPassword() ?? null;
+    try {
+      return new Entry(this.service, key).getPassword() ?? null;
+    } catch {
+      return null; // missing entry (backends differ on null vs throw)
+    }
   }
   async set(key: string, value: string): Promise<void> {
-    new Entry(SERVICE_NAME, key).setPassword(value);
+    new Entry(this.service, key).setPassword(value);
   }
   async delete(key: string): Promise<void> {
-    new Entry(SERVICE_NAME, key).deletePassword();
+    try {
+      new Entry(this.service, key).deletePassword();
+    } catch {
+      // deleting a missing entry is a no-op
+    }
   }
 }
