@@ -1,0 +1,87 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { classifyInbound } from '../../../src/server/mail/inbound.js';
+import { isOurMessageId } from '../../../src/server/mail/message-id.js';
+
+const fixture = (name: string): Buffer => readFileSync(new URL(`../../fixtures/mail/${name}`, import.meta.url));
+const ours = (id: string): boolean => isOurMessageId(id);
+const NOW = new Date('2026-12-07T12:00:00Z');
+
+describe('classifyInbound', () => {
+  it('classifies an IONOS-style DSN as bounce with the original id and recipient', async () => {
+    const r = await classifyInbound(fixture('bounce-ionos.eml'), ours);
+    expect(r).toEqual({
+      kind: 'bounce',
+      originalMessageId: '<lo.abcdefghijklmnopqrstuvwxyz@example.com>',
+      recipient: 'nobody@example.it',
+    });
+  });
+
+  it('ignores a bounce whose original id is not ours', async () => {
+    const r = await classifyInbound(fixture('bounce-ionos.eml'), () => false);
+    expect(r).toEqual({ kind: 'ignored' });
+  });
+
+  it('classifies Auto-Submitted replies as autoreply with a return date', async () => {
+    const r = await classifyInbound(fixture('out-of-office.eml'), ours, { now: NOW });
+    expect(r).toEqual({
+      kind: 'autoreply',
+      inReplyTo: '<lo.abcdefghijklmnopqrstuvwxyz@example.com>',
+      returnDate: '2026-12-15',
+    });
+  });
+
+  it('ignores a foreign email', async () => {
+    expect(await classifyInbound(fixture('foreign.eml'), ours)).toEqual({ kind: 'ignored' });
+  });
+
+  it('returns a reply with the quote stripped', async () => {
+    const r = await classifyInbound(fixture('reply-long-quote-it.eml'), ours);
+    expect(r.kind).toBe('reply');
+    if (r.kind !== 'reply') return;
+    expect(r.messageId).toBe('<reply-1@example.it>');
+    expect(r.from).toBe('mario@example.it');
+    expect(r.isUnsubscribe).toBe(false);
+    expect(r.text).toContain('ha scritto');
+    expect(r.textTrimmed).toBe(
+      'Buongiorno, grazie per il messaggio.\nMi interessa, possiamo sentirci la prossima settimana?',
+    );
+  });
+
+  it('flags the unsubscribe subject, ignoring Re: prefixes and case', async () => {
+    const r = await classifyInbound(fixture('unsubscribe.eml'), ours, { unsubscribeSubject: 'unsubscribe' });
+    expect(r).toMatchObject({ kind: 'reply', isUnsubscribe: true });
+    const r2 = await classifyInbound(fixture('unsubscribe.eml'), ours, { unsubscribeSubject: 'Cancella' });
+    expect(r2).toMatchObject({ kind: 'reply', isUnsubscribe: false });
+  });
+
+  it('cuts at English and Outlook-style separators and caps at 12000 chars', async () => {
+    const mk = (body: string): Buffer =>
+      Buffer.from(
+        `From: a@example.it\r\nTo: b@example.com\r\nSubject: Re: x\r\nMessage-ID: <m@example.it>\r\nIn-Reply-To: <lo.abcdefghijklmnopqrstuvwxyz@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`,
+      );
+    const en = await classifyInbound(mk('Sure.\r\n\r\nOn Mon, Dec 7, 2026 at 9:59 AM Me <b@example.com> wrote:\r\n> hi'), ours);
+    expect(en).toMatchObject({ kind: 'reply', textTrimmed: 'Sure.' });
+    const orig = await classifyInbound(mk('Va bene.\r\n-----Messaggio originale-----\r\nDa: x'), ours);
+    expect(orig).toMatchObject({ kind: 'reply', textTrimmed: 'Va bene.' });
+    const long = await classifyInbound(mk('a'.repeat(20000)), ours);
+    expect(long.kind === 'reply' && long.textTrimmed.length).toBe(12000);
+  });
+
+  it('parses return dates in several formats', async () => {
+    const mk = (body: string): Buffer =>
+      Buffer.from(
+        `From: a@example.it\r\nSubject: OOO\r\nMessage-ID: <m@example.it>\r\nIn-Reply-To: <lo.abcdefghijklmnopqrstuvwxyz@example.com>\r\nX-Autoreply: yes\r\nContent-Type: text/plain\r\n\r\n${body}`,
+      );
+    const date = async (body: string) => {
+      const r = await classifyInbound(mk(body), ours, { now: NOW });
+      return r.kind === 'autoreply' ? r.returnDate : 'NOT-AUTOREPLY';
+    };
+    expect(await date('Back on 3 January')).toBe('2027-01-03');
+    expect(await date('Rientro il 8 gennaio')).toBe('2027-01-08');
+    expect(await date('Rientro il 12/12')).toBe('2026-12-12');
+    expect(await date('Rientro il 05/01')).toBe('2027-01-05');
+    expect(await date('Rientro il 5/1/2027')).toBe('2027-01-05');
+    expect(await date('Sono fuori ufficio')).toBeUndefined();
+  });
+});

@@ -279,11 +279,11 @@
     4. **Altrimenti** `reply`. `textTrimmed` toglie le citazioni (righe `>` e blocco da `On ... wrote:` o `Il giorno ... ha scritto:`) e tronca a 12.000 caratteri.
   - La disiscrizione con oggetto uguale a `unsubscribeSubject` è un caso di `reply` con `isUnsubscribe: true`.
 
-- [ ] **Passo 1:** test sulle fixture: DSN di IONOS → `bounce` con id originale; risposta fuori sede con `Auto-Submitted: auto-replied` → `autoreply`; email estranea → `ignored`; risposta vera con citazione lunga → `reply` con `textTrimmed` senza la citazione; email con oggetto di disiscrizione → `reply` con `isUnsubscribe`
-- [ ] **Passo 2:** test → FALLISCONO
-- [ ] **Passo 3:** implementare con imapflow e mailparser
-- [ ] **Passo 4:** test → PASSANO. Integrazione: `appendToDrafts`, `fetchSince` e `deleteDraft` funzionano su GreenMail
-- [ ] **Passo 5:** commit `feat: read imap and classify inbound mail`
+- [x] **Passo 1:** test sulle fixture: DSN di IONOS → `bounce` con id originale; risposta fuori sede con `Auto-Submitted: auto-replied` → `autoreply`; email estranea → `ignored`; risposta vera con citazione lunga → `reply` con `textTrimmed` senza la citazione; email con oggetto di disiscrizione → `reply` con `isUnsubscribe`
+- [x] **Passo 2:** test → FALLISCONO
+- [x] **Passo 3:** implementare con imapflow e mailparser
+- [x] **Passo 4:** test → PASSANO. Integrazione: `appendToDrafts`, `fetchSince` e `deleteDraft` funzionano su GreenMail
+- [x] **Passo 5:** commit `feat: read imap and classify inbound mail`
 
 ## Fase 4 — Pianificazione degli invii
 
