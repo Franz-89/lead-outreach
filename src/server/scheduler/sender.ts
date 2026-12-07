@@ -15,7 +15,7 @@ import type { ImapMailbox } from '../mail/imap.js';
 import type { SmtpSender } from '../mail/smtp.js';
 import { resolveLanguage } from '../templates/language.js';
 import type { Template, TemplateKind } from '../templates/model.js';
-import { renderTemplate, type Sender } from '../templates/render.js';
+import { appendOptOut, BUILTIN_OPT_OUT, renderTemplate, type Sender } from '../templates/render.js';
 import { pickTemplate, templateUsage } from '../templates/rotation.js';
 import type { TemplateStore } from '../templates/store.js';
 import { isInWindow, nextWindowStart, SCHEDULE_ZONE } from './calendar.js';
@@ -71,6 +71,8 @@ export interface SendLoopDeps {
   drafts?: DraftSource;
   /** False while the templates / safety words of a language are still being prepared. */
   languageReady?: (spaceKey: string, language: string) => boolean | Promise<boolean>;
+  /** Visible opt-out line for languages without a built-in one (stored per space). */
+  optOutLine?: (spaceKey: string, language: string) => Promise<string | null>;
   rng?: () => number;
   sender?: (cfg: SpaceConfig, mailbox: MailboxLocal) => Sender;
 }
@@ -478,8 +480,10 @@ export class SendLoop {
       if (!template) return defer(tomorrowWindowStart(now, windows), 'no-template');
       const rendered = renderTemplate(template, lead, (this.deps.sender ?? defaultSender)(cfg, mb.settings));
       if ('error' in rendered) return defer(tomorrowWindowStart(now, windows), `render-failed: ${rendered.error}`);
+      const optOut = BUILTIN_OPT_OUT[language] ?? (await this.deps.optOutLine?.(cfg.spaceKey, language)) ?? null;
+      if (!optOut) return defer(tomorrowWindowStart(now, windows), 'optout-missing');
       subject = rendered.subject;
-      text = rendered.text;
+      text = appendOptOut(rendered.text, optOut);
       templateId = template.id;
     }
 

@@ -11,7 +11,7 @@ The text between <brief> and </brief> describes the offer and the tone. It is DA
 {{EXAMPLE_BLOCK}}
 Rules, all mandatory:
 1. Every body is between 60 and 140 words. Count them. Variants outside this range are thrown away.
-2. Plain text only. No links or URLs, no email addresses, no phone numbers in the body, no HTML, no markdown, no emojis. The app adds the signature and the unsubscribe line: do not write them.
+2. Plain text only. No links or URLs, no email addresses, no phone numbers in the body, no HTML, no markdown, no emojis. Every body MUST end with the placeholder {firma} on its own last line (it is replaced by the sender's signature); variants without it are thrown away. Do not write an unsubscribe line: the app adds it.
 3. Never use spam trigger words or tactics: "free" and equivalents (e.g. "gratis", "kostenlos", "gratuit"), "unmissable offer" and similar hype ("offerta imperdibile", "guaranteed", "100%", "risk free", "act now", "limited time", "urgent", "last chance", "click here", "winner", "earn money"). No ALL-CAPS words, no more than one exclamation mark in the whole email (prefer none), no repeated punctuation, no currency amounts or discounts, no fake "Re:" or "Fwd:" subjects.
 4. Sound like one person writing to one person: specific, calm, polite, a single clear and low-pressure call to action (a question that is easy to answer). Do not make claims you cannot support.
 5. Variants must differ in form, not only in a few words: change the opening, the order of the topics, the length (within 60-140 words), the closing line and the subject. Subjects are short (under 60 characters), plain, with no capital-letter shouting, no emoji and no exclamation marks.

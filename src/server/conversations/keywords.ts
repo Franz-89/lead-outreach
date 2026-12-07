@@ -1,4 +1,5 @@
 import type { JiraClient } from '../jira/client.js';
+import { BUILTIN_OPT_OUT } from '../templates/render.js';
 import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.js';
 
 /**
@@ -64,4 +65,21 @@ export async function writeKeywords(
 ): Promise<void> {
   const issueKey = await findOrCreateConfigIssue(client, spaceKey);
   await client.setProperty(issueKey, keywordsProperty(lang), keywords);
+}
+
+const optOutProperty = (lang: string): string => `lead-outreach.optout.${lang}`;
+
+/** Visible opt-out line of a language: built-in for it/en, else the one stored on the config issue, else null. */
+export async function readOptOut(client: JiraClient, spaceKey: string, lang: string): Promise<string | null> {
+  const builtin = BUILTIN_OPT_OUT[lang];
+  if (builtin) return builtin;
+  const issueKey = await findConfigIssue(client, spaceKey);
+  if (!issueKey) return null;
+  const stored = await client.getProperty<string>(issueKey, optOutProperty(lang));
+  return typeof stored === 'string' && stored.trim() ? stored : null;
+}
+
+export async function writeOptOut(client: JiraClient, spaceKey: string, lang: string, line: string): Promise<void> {
+  const issueKey = await findOrCreateConfigIssue(client, spaceKey);
+  await client.setProperty(issueKey, optOutProperty(lang), line);
 }

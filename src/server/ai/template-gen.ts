@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z, type ZodType } from 'zod';
-import { BASE_KEYWORDS, writeKeywords } from '../conversations/keywords.js';
+import { BASE_KEYWORDS, writeKeywords, writeOptOut } from '../conversations/keywords.js';
 import type { JiraClient } from '../jira/client.js';
 import { newTemplateId, TEMPLATE_KINDS, type Template, type TemplateKind } from '../templates/model.js';
 import type { TemplateStore } from '../templates/store.js';
@@ -17,6 +17,8 @@ export interface AiLike {
 export const BLOCK_SIZE = 20;
 export const MIN_WORDS = 60;
 export const MAX_WORDS = 140;
+/** Translations may drift in length from their source. */
+export const TRANSLATION_WORDS = { min: 45, max: 170 };
 /** Variants more similar than this (Jaccard on word trigrams) to an existing one are dropped. */
 export const SIMILARITY_LIMIT = 0.8;
 
@@ -73,7 +75,7 @@ function loadPrompt(name: string): string {
   ];
   for (const url of candidates) {
     try {
-      const text = readFileSync(fileURLToPath(url), 'utf8');
+      const text = readFileSync(fileURLToPath(url), 'utf8').replace(/\r\n/g, '\n');
       promptCache.set(name, text);
       return text;
     } catch {
@@ -162,14 +164,18 @@ const SPAM_PHRASES =
   /gratis|gratuit|kostenlos|for free|free of charge|free trial|free quote|imperdibil|guaranteed|garanzia al 100|100\s?%|risk[- ]free|act now|limited time|\burgent|urgente|click here|clicca qui|\bwinner\b|earn money|!!/i;
 
 /** Reason a variant must be discarded, or null when it is acceptable. */
-export function rejectReason(v: { subject: string; body: string }): string | null {
+export function rejectReason(
+  v: { subject: string; body: string },
+  range: { min: number; max: number } = { min: MIN_WORDS, max: MAX_WORDS },
+): string | null {
   const subject = v.subject.trim();
   const body = v.body.trim();
   if (!subject || subject.length > 200) return 'subject length';
   if (!body || body.length > 3000) return 'body length';
   if (placeholderNames(subject) === null || placeholderNames(body) === null) return 'placeholder';
+  if (!/\{firma(\|[^{}]*)?\}/.test(body)) return 'missing {firma}';
   const words = body.split(/\s+/).length;
-  if (words < MIN_WORDS || words > MAX_WORDS) return 'word count';
+  if (words < range.min || words > range.max) return 'word count';
   const text = `${subject}\n${body}`;
   if (/https?:\/\/|www\.|\b[\w-]+\.(com|it|net|org|eu)\b/i.test(text)) return 'link';
   if (SPAM_PHRASES.test(text)) return 'spam phrase';
@@ -289,7 +295,7 @@ export function createTemplateGen(deps: TemplateGenDeps) {
       await appendTemplates(p.spaceKey, p.toLang, () =>
         block.flatMap((src, i) => {
           const v = out.templates[i]!;
-          if (!v.subject.trim() || v.subject.length > 200 || !v.body.trim() || v.body.length > 3000) return [];
+          if (rejectReason(v, TRANSLATION_WORDS) !== null) return [];
           const want = placeholderNames(`${src.subject}\n${src.body}`);
           const got = placeholderNames(`${v.subject}\n${v.body}`);
           if (!want || !got || [...new Set(want)].sort().join() !== [...new Set(got)].sort().join()) return [];
@@ -299,6 +305,14 @@ export function createTemplateGen(deps: TemplateGenDeps) {
       done += block.length;
       ctx.setProgress(done);
     }
+    // A kind that ends up with nothing would leave the language never ready: fail (cooldown applies).
+    const askedKinds = [...new Set(sources.map((s) => s.kind))];
+    if (sources.length === 0) throw new Error('nessun template di partenza');
+    for (const kind of askedKinds) {
+      if ((await deps.store.list(p.spaceKey, p.toLang, kind)).length === 0) {
+        throw new Error(`nessuna variante tradotta valida per ${kind}`);
+      }
+    }
     return 'done';
   };
 
@@ -307,11 +321,12 @@ export function createTemplateGen(deps: TemplateGenDeps) {
     if (toLang === 'it' || toLang === 'en') return [...BASE_KEYWORDS[toLang]];
     const out = await deps.ai.run(
       buildKeywordsPrompt(toLang, BASE_KEYWORDS.en),
-      z.object({ keywords: z.array(z.string()).min(1) }),
+      z.object({ keywords: z.array(z.string()).min(1), optOut: z.string().trim().min(10).max(300) }),
     );
     const keywords = [...new Set(out.keywords.map((k) => k.trim().toLowerCase()).filter(Boolean))].slice(0, 150);
     if (keywords.length === 0) throw new Error('the AI returned no usable keywords');
     await writeKeywords(deps.client, spaceKey, toLang, keywords);
+    await writeOptOut(deps.client, spaceKey, toLang, out.optOut.trim());
     return keywords;
   }
 

@@ -1,3 +1,4 @@
+import { simpleParser } from 'mailparser';
 import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
 import { eq } from 'drizzle-orm';
@@ -245,6 +246,18 @@ describe('SendLoop.tick: happy path and ordering', () => {
     expect(pending(h, 'LO-1')?.state).toBe('done');
     // the cache mirrors Jira
     expect(h.db.select().from(leadsCache).where(eq(leadsCache.issueKey, 'LO-1')).get()?.outreachStatus).toBe('primo contatto inviato');
+  });
+
+  it('appends the localized visible opt-out line to text and html', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'mario@rossi.example', 'da contattare');
+    await h.loop.tick(T0);
+    const parsed = await simpleParser((h.smtp.send.mock.calls[0] as unknown[])[2] as Buffer);
+    const optOut = 'Se non desidera ricevere altre comunicazioni, risponda a questa email scrivendo «disiscrivimi».';
+    expect(parsed.text?.trimEnd().endsWith(`
+
+${optOut}`)).toBe(true);
+    expect(parsed.html).toContain(optOut);
   });
 
   it('sends one email per mailbox per tick: reply, then follow-up, then first contact', async () => {

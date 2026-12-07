@@ -3,7 +3,7 @@ import type { Db } from '../db/index.js';
 import { jobs } from '../db/schema.js';
 import type { JiraClient } from '../jira/client.js';
 import { readSpaceConfig } from '../jira/space-config.js';
-import { readKeywords } from '../conversations/keywords.js';
+import { readKeywords, readOptOut } from '../conversations/keywords.js';
 import { TEMPLATE_KINDS, type TemplateKind } from '../templates/model.js';
 import type { TemplateStore } from '../templates/store.js';
 import { keywordsJob, translateTemplates } from './template-gen.js';
@@ -186,16 +186,11 @@ export class JobRunner {
   }
 }
 
-/** Languages the app can detect for a lead (see templates/language.ts): where translations may come from. */
-export const KNOWN_LANGUAGES = ['it', 'en', 'de', 'fr', 'es', 'pt', 'nl', 'pl', 'ro'];
-
 export interface LanguageDeps {
   jobs: JobRunner;
   store: TemplateStore;
   client: JiraClient;
   now?: () => Date;
-  /** Languages searched for translation sources (the space default is always added). */
-  candidateLanguages?: string[];
   /** Minimum wait before a failed job is retried. Default 10 minutes. */
   retryAfterMs?: number;
 }
@@ -225,10 +220,11 @@ export async function ensureLanguage(deps: LanguageDeps, spaceKey: string, lang:
   }
 
   if (missing.length > 0 && !deps.jobs.hasActive('translate-templates', same)) {
-    const candidates = [...new Set([...(defaultLang ? [defaultLang] : []), ...(deps.candidateLanguages ?? KNOWN_LANGUAGES)])].filter(
+    const candidates = [...new Set([...(defaultLang ? [defaultLang] : []), ...(await deps.store.languages(spaceKey))])].filter(
       (l) => l !== lang,
     );
     const bySource = new Map<string, TemplateKind[]>();
+    const noSource: TemplateKind[] = [];
     for (const kind of missing) {
       let best: { lang: string; count: number } | undefined;
       for (const candidate of candidates) {
@@ -241,14 +237,18 @@ export async function ensureLanguage(deps: LanguageDeps, spaceKey: string, lang:
         if (!best || count > best.count) best = { lang: candidate, count };
       }
       if (best) bySource.set(best.lang, [...(bySource.get(best.lang) ?? []), kind]);
-      // no source language has this kind: nothing to translate until the user generates some
+      else noSource.push(kind);
+    }
+    if (noSource.length > 0) {
+      // Recorded as a failed job (error "nessun template di partenza") so the cooldown prevents a busy loop.
+      deps.jobs.enqueueUnique(translateTemplates(spaceKey, lang, lang, noSource), (p) => same(p) && (p as { fromLang?: string }).fromLang === lang, retry);
     }
     for (const [from, kinds] of bySource) {
       deps.jobs.enqueueUnique(translateTemplates(spaceKey, from, lang, kinds), (p) => same(p) && (p as { fromLang?: string }).fromLang === from, retry);
     }
   }
 
-  if ((await readKeywords(deps.client, spaceKey, lang)) === null) {
+  if ((await readKeywords(deps.client, spaceKey, lang)) === null || (await readOptOut(deps.client, spaceKey, lang)) === null) {
     deps.jobs.enqueueUnique(keywordsJob(spaceKey, lang), same, retry);
   }
 }
@@ -266,6 +266,7 @@ export function makeLanguageGate(deps: LanguageDeps): (spaceKey: string, lang: s
       if (own.length === 0) ready = false;
     }
     if ((await readKeywords(deps.client, spaceKey, lang)) === null) ready = false;
+    if ((await readOptOut(deps.client, spaceKey, lang)) === null) ready = false;
     if (deps.jobs.hasActive('translate-templates', isTranslationOf(spaceKey, lang))) ready = false;
     if (deps.jobs.hasActive('translate-keywords', isTranslationOf(spaceKey, lang))) ready = false;
     if (!ready) await ensureLanguage(deps, spaceKey, lang);

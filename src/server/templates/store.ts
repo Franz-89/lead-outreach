@@ -19,6 +19,18 @@ export class TemplateStore {
     return raw.map((t) => templateSchema.parse(t));
   }
 
+  /** Languages that have at least one stored template property (chunks included). */
+  async languages(spaceKey: string): Promise<string[]> {
+    const issueKey = await findConfigIssue(this.client, spaceKey);
+    if (!issueKey) return [];
+    const found = new Set<string>();
+    for (const key of await this.client.listPropertyKeys(issueKey)) {
+      const m = /^lead-outreach\.templates\.([a-z]{2})\.(?:first|followup1|followup2)\.(?:meta|\d+)$/.exec(key);
+      if (m) found.add(m[1]!);
+    }
+    return [...found].sort();
+  }
+
   /** Replaces all templates of a language: every kind is rewritten, so removed templates disappear. */
   async save(spaceKey: string, language: string, templates: Template[]): Promise<void> {
     const parsed = templates.map((t) => templateSchema.parse(t));

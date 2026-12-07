@@ -75,3 +75,16 @@ export function renderTemplate(t: Pick<Template, 'subject' | 'body'>, lead: Lead
   if (/[{}]/.test(subject.value) || /[{}]/.test(text.value)) return { error: 'residual-brace' };
   return { subject: subject.value, text: text.value };
 }
+
+/** Built-in visible opt-out lines. Other languages are produced by the AI and stored per space. */
+export const BUILTIN_OPT_OUT: Record<string, string> = {
+  it: 'Se non desidera ricevere altre comunicazioni, risponda a questa email scrivendo «disiscrivimi».',
+  en: 'If you would rather not hear from us again, just reply with «unsubscribe».',
+};
+
+/** Appends the opt-out line after the body, separated by a blank line (text and HTML share it). */
+export function appendOptOut(text: string, line: string): string {
+  return `${text.trimEnd()}
+
+${line.trim()}`;
+}

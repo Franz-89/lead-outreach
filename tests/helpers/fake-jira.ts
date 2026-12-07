@@ -166,6 +166,11 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
       issue.comments.push(comment);
       return HttpResponse.json(comment, { status: 201 });
     }),
+    http.get(`${base}/issue/:key/properties`, ({ params }) => {
+      const issue = find(String(params.key));
+      if (!issue) return new HttpResponse(null, { status: 404 });
+      return HttpResponse.json({ keys: [...issue.properties.keys()].map((key) => ({ key, self: `${base}/issue/${issue.key}/properties/${key}` })) });
+    }),
     http.get(`${base}/issue/:key/properties/:prop`, ({ params }) => {
       const issue = find(String(params.key));
       const prop = String(params.prop);

@@ -229,6 +229,14 @@ export class JiraClient {
     await this.request('PUT', this.propertyPath(issueKey, propKey), { body: value });
   }
 
+  /** Keys of all properties of an issue (empty when the issue is missing). */
+  async listPropertyKeys(issueKey: string): Promise<string[]> {
+    const res = await this.request('GET', `/rest/api/3/issue/${encodeURIComponent(issueKey)}/properties`, { allow404: true });
+    if (res.status === 404) return [];
+    const data = (await res.json()) as { keys: { key: string }[] };
+    return data.keys.map((k) => k.key);
+  }
+
   async deleteProperty(issueKey: string, propKey: string): Promise<void> {
     await this.request('DELETE', this.propertyPath(issueKey, propKey), { allow404: true });
   }

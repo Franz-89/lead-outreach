@@ -6,7 +6,7 @@ import { JiraClient } from '../../../src/server/jira/client.js';
 import { writeSpaceConfig, spaceConfigSchema } from '../../../src/server/jira/space-config.js';
 import { newTemplateId, type Template, type TemplateKind } from '../../../src/server/templates/model.js';
 import { TemplateStore } from '../../../src/server/templates/store.js';
-import { BASE_KEYWORDS, readKeywords } from '../../../src/server/conversations/keywords.js';
+import { BASE_KEYWORDS, readKeywords, readOptOut } from '../../../src/server/conversations/keywords.js';
 import { ensureLanguage, JobRunner, makeLanguageGate, type LanguageDeps } from '../../../src/server/ai/jobs.js';
 import {
   buildGeneratePrompt,
@@ -36,7 +36,9 @@ afterAll(() => server.close());
 /** A valid ~70-word body whose wording is unique per `k` (no shared word trigrams between variants). */
 function body(k: number, extra = ''): string {
   const words = Array.from({ length: 70 }, (_, i) => `parola${k}x${i}`);
-  return `{nome|Buongiorno}, ${words.join(' ')} ${extra}`.trim();
+  return `{nome|Buongiorno}, ${words.join(' ')} ${extra}
+
+{firma}`.trim();
 }
 const variant = (k: number, extra = '') => ({ subject: `Oggetto numero ${k}`, body: body(k, extra) });
 
@@ -143,13 +145,17 @@ describe('generateTemplates', () => {
 
   it('discards variants outside 60-140 words, with links, spam wording or shouting', () => {
     expect(rejectReason(variant(1))).toBeNull();
-    expect(rejectReason({ subject: 'Ciao', body: 'Troppo breve.' })).toBe('word count');
+    expect(rejectReason({ subject: 'Ciao', body: 'Troppo breve. {firma}' })).toBe('word count');
     expect(rejectReason({ subject: 'Ciao', body: body(1, 'parola '.repeat(80)) })).toBe('word count');
     expect(rejectReason(variant(1, 'Vedi https://example.com'))).toBe('link');
     expect(rejectReason(variant(1, 'prova gratis'))).toBe('spam phrase');
     expect(rejectReason(variant(1, 'Che bello! Davvero!'))).toBe('exclamation marks');
     expect(rejectReason(variant(1, 'OFFERTA oggi'))).toBe('all caps');
     expect(rejectReason({ subject: 'Ciao', body: body(1, '{ firma') })).toBe('placeholder');
+  });
+
+  it('rejects a variant whose body does not contain {firma}', () => {
+    expect(rejectReason({ subject: 'Ciao', body: body(1).replace('{firma}', 'Mario') })).toBe('missing {firma}');
   });
 
   it('reports a failed job and keeps the saved blocks', async () => {
@@ -187,7 +193,9 @@ describe('prompts', () => {
 });
 
 function template(kind: TemplateKind, language: string, k: number): Template {
-  return { id: newTemplateId(), spaceKey: 'LO', language, kind, subject: `S ${k}`, body: `B ${k} {nome|Ciao}`, createdAt: '2026-01-01T00:00:00Z' };
+  return { id: newTemplateId(), spaceKey: 'LO', language, kind, subject: `S ${k}`, body: `{nome|Ciao} ${Array.from({ length: 50 }, (_, i) => `w${k}x${i}`).join(' ')}
+
+{firma}`, createdAt: '2026-01-01T00:00:00Z' };
 }
 
 const echoTranslate = (prompt: string) => {
@@ -230,6 +238,46 @@ describe('translateTemplates', () => {
   });
 });
 
+describe('translation validation and failures', () => {
+  it('applies the full variant checks to translations (link, spam phrase, firma), with a relaxed word range', async () => {
+    await store.save('LO', 'it', [1, 2, 3, 4].map((k) => template('first', 'it', k)));
+    const ai = fakeAi((p) => {
+      const out = echoTranslate(p);
+      out.templates[1]!.body += ' vedi https://example.com';
+      out.templates[2]!.body += ' prova gratis';
+      out.templates[3]!.body = out.templates[3]!.body.replace('{firma}', 'Mario');
+      return out;
+    });
+    const runner = makeRunner(ai);
+    runner.enqueue(translateTemplates('LO', 'it', 'de'));
+    await runner.runPending();
+    expect((await store.list('LO', 'de', 'first')).map((t) => t.subject)).toEqual(['[de] S 1']);
+  });
+
+  it('ends failed (not done) when no variant could be saved for a kind', async () => {
+    await store.save('LO', 'it', [template('first', 'it', 1)]);
+    const ai = fakeAi((p) => {
+      const out = echoTranslate(p);
+      out.templates[0]!.body += ' gratis';
+      return out;
+    });
+    const runner = makeRunner(ai);
+    const id = runner.enqueue(translateTemplates('LO', 'it', 'de'));
+    await runner.runPending();
+    expect(runner.get(id)).toMatchObject({ state: 'failed' });
+    expect(runner.get(id)?.error).toMatch(/nessuna variante/);
+  });
+});
+
+describe('TemplateStore.languages', () => {
+  it('lists languages from the property keys, chunks included', async () => {
+    await store.save('LO', 'it', [template('first', 'it', 1)]);
+    await store.save('LO', 'de', [template('followup2', 'de', 1)]);
+    expect(await store.languages('LO')).toEqual(['de', 'it']);
+    expect(await store.languages('XX')).toEqual([]);
+  });
+});
+
 describe('keywords', () => {
   it('falls back to the base list for it/en and is null for other languages', async () => {
     expect(await readKeywords(client, 'LO', 'it')).toEqual(BASE_KEYWORDS.it);
@@ -238,11 +286,14 @@ describe('keywords', () => {
   });
 
   it('translateKeywords stores the normalised list on the config issue', async () => {
-    const ai = fakeAi(() => ({ keywords: [' Anrufen ', 'termin', 'anrufen', ''] }));
+    const ai = fakeAi(() => ({ keywords: [' Anrufen ', 'termin', 'anrufen', ''], optOut: ' Wenn Sie keine E-Mails wünschen, antworten Sie «abmelden». ' }));
     const gen = createTemplateGen({ ai, store, client });
     expect(await gen.translateKeywords('LO', 'de')).toEqual(['anrufen', 'termin']);
     expect(ai.prompts[0]).toContain('German');
     expect(await readKeywords(client, 'LO', 'de')).toEqual(['anrufen', 'termin']);
+    expect(await readOptOut(client, 'LO', 'de')).toBe('Wenn Sie keine E-Mails wünschen, antworten Sie «abmelden».');
+    expect(await readOptOut(client, 'LO', 'it')).toContain('disiscrivimi');
+    expect(await readOptOut(client, 'LO', 'fr')).toBeNull();
     expect([...fake.issues[0]!.properties.keys()]).toContain('lead-outreach.keywords.de');
   });
 });
@@ -265,7 +316,7 @@ describe('ensureLanguage and the language gate', () => {
   }
 
   const ai = () =>
-    fakeAi((p) => (p.includes('safety keywords') ? { keywords: ['anrufen'] } : echoTranslate(p)));
+    fakeAi((p) => (p.includes('safety keywords') ? { keywords: ['anrufen'], optOut: 'Wenn Sie keine weiteren E-Mails wünschen, antworten Sie mit «anrufen».' } : echoTranslate(p)));
 
   function deps(runner: JobRunner, extra: Partial<LanguageDeps> = {}): LanguageDeps {
     return { jobs: runner, store, client, ...extra };
@@ -307,6 +358,50 @@ describe('ensureLanguage and the language gate', () => {
       { spaceKey: 'LO', fromLang: 'it', toLang: 'fr', kinds: ['first'] },
       { spaceKey: 'LO', fromLang: 'en', toLang: 'fr', kinds: ['followup1', 'followup2'] },
     ]);
+  });
+
+  it('finds a translation source in any language that has templates, not only a fixed list', async () => {
+    await setup('it');
+    await store.save('LO', 'it', []); // default language has nothing
+    await store.save('LO', 'pl', [template('first', 'pl', 1), template('followup1', 'pl', 2), template('followup2', 'pl', 3)]);
+    const runner = makeRunner(ai());
+    await ensureLanguage(deps(runner), 'LO', 'de');
+    expect(runner.list('translate-templates').map((j) => j.params)).toEqual([
+      { spaceKey: 'LO', fromLang: 'pl', toLang: 'de', kinds: ['first', 'followup1', 'followup2'] },
+    ]);
+  });
+
+  it('records a failed job when no language has templates, and does not loop', async () => {
+    await setup('it');
+    await store.save('LO', 'it', []);
+    const t = new Date('2026-01-01T10:00:00Z').getTime();
+    const now = () => new Date(t);
+    const a = ai();
+    const runner = makeRunner(a, now);
+    const d = deps(runner, { now, retryAfterMs: 60_000 });
+    const gate = makeLanguageGate(d);
+    expect(await gate('LO', 'de')).toBe(false);
+    await runner.runPending();
+    const failed = runner.list('translate-templates', ['failed']);
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.error).toBe('nessun template di partenza');
+    const calls = a.prompts.length;
+    expect(await gate('LO', 'de')).toBe(false);
+    await runner.runPending();
+    expect(runner.list('translate-templates')).toHaveLength(1);
+    expect(a.prompts.length).toBe(calls); // no AI call within the cooldown
+  });
+
+  it('is not ready while the opt-out line of the language is missing', async () => {
+    await setup();
+    const runner = makeRunner(ai());
+    const gate = makeLanguageGate(deps(runner));
+    await gate('LO', 'de');
+    await runner.runPending();
+    expect(await gate('LO', 'de')).toBe(true);
+    const issue = fake.issues.find((i) => i.properties.has('lead-outreach.optout.de'))!;
+    issue.properties.delete('lead-outreach.optout.de');
+    expect(await gate('LO', 'de')).toBe(false);
   });
 
   it('does not retry a failed job before the cooldown, then requeues the same job', async () => {
