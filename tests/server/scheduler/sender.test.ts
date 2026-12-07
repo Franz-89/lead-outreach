@@ -77,8 +77,18 @@ class FakeJira {
   async *listComments(key: string) {
     for (const c of this.comments.filter((x) => x.key === key)) yield { id: '1', created: '', body: c.body };
   }
-  async *search() {
-    for (const [key, fields] of this.issues) yield { key, id: key, fields: { ...fields } };
+  /** JQL strings received by search. */
+  searchLog: string[] = [];
+  /** Issue keys a `key = "X" AND (contact filter)` search matches. */
+  contactMatches = new Set<string>();
+  async *search(jql = '') {
+    this.searchLog.push(jql);
+    const key = /\bkey = "([A-Z0-9_]+-\d+)"/.exec(jql)?.[1];
+    if (key) {
+      if (this.contactMatches.has(key) && this.issues.has(key)) yield { key, id: key, fields: { ...this.issues.get(key)! } };
+      return;
+    }
+    for (const [k, fields] of this.issues) yield { key: k, id: k, fields: { ...fields } };
   }
   asClient(): JiraClient {
     return this as unknown as JiraClient;
@@ -565,6 +575,32 @@ describe('SendLoop.tick: at most once', () => {
     expect(h.smtp.send).not.toHaveBeenCalled();
     expect(r.skipped[0]?.reason).toMatch(/^status-changed/);
     expect(pending(h, 'LO-1')?.state).toBe('cancelled');
+  });
+
+  it('a first contact to an issue with no status in Jira needs the contact filter', async () => {
+    const h = harness();
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    h.jira.issues.get('LO-1')![fieldMap.outreachStatus] = null;
+    const r = await h.loop.tick(T0);
+    expect(h.smtp.send).not.toHaveBeenCalled();
+    expect(r.skipped[0]?.reason).toBe('not-marked');
+    expect(pending(h, 'LO-1')?.state).toBe('cancelled');
+  });
+
+  it('a first contact to an issue with no status is sent when the contact filter matches it', async () => {
+    const h = harness();
+    h.cfgs.LO!.contactJql = 'labels = invia';
+    enqueue(h, 'LO', 1, 'a@a.example', 'da contattare');
+    enqueue(h, 'LO', 2, 'b@b.example', 'da contattare');
+    h.jira.issues.get('LO-1')![fieldMap.outreachStatus] = null;
+    h.jira.issues.get('LO-2')![fieldMap.outreachStatus] = null;
+    h.jira.contactMatches.add('LO-1');
+    await h.loop.tick(T0);
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(h.jira.searchLog).toContain('project = "LO" AND key = "LO-1" AND (labels = invia)');
+    const r = await h.loop.tick(T0.plus({ minutes: 10 }));
+    expect(h.smtp.send).toHaveBeenCalledTimes(1);
+    expect(r.skipped.find((s) => s.issueKey === 'LO-2')?.reason).toBe('not-marked');
   });
 
   it('skips a lead excluded between planning and sending', async () => {

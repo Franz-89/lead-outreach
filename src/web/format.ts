@@ -45,6 +45,7 @@ export function approveReason(code: string | undefined): string {
   const map: Record<string, string> = {
     'no-draft': 'Non c’è nessuna bozza da approvare',
     'draft-changed': 'La bozza è cambiata dopo che l’hai letta: riaprila e controllala prima di approvare',
+    'draft-held': 'La bozza è stata fermata da un controllo di sicurezza: può approvarla solo una persona dall’app',
     'lead-not-found': 'Lead non trovato',
     'invalid-lead': 'Il lead non ha un indirizzo email valido',
     'space-not-configured': 'Lo spazio non è configurato',

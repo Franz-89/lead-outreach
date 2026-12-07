@@ -20,6 +20,8 @@ export interface Lead {
   status: OutreachStatus;
   nextSendAt?: string;
   threadIds: string[];
+  /** The issue has no Outreach stato: `da contattare` only by default, it must match the contact filter. */
+  implicitStatus?: true;
 }
 
 const CONFIG_LABEL = 'lead-outreach-config';
@@ -55,6 +57,7 @@ export function parseLead(spaceKey: string, issueKey: string, fields: Record<str
     email,
     status: rawStatus ?? 'da contattare',
     threadIds,
+    ...(rawStatus === undefined ? { implicitStatus: true as const } : {}),
   };
   const optional = { firstName: map.firstName, lastName: map.lastName, company: map.company, language: map.language, country: map.country, source: map.source } as const;
   for (const [prop, id] of Object.entries(optional)) {
@@ -66,10 +69,42 @@ export function parseLead(spaceKey: string, issueKey: string, fields: Record<str
   return lead;
 }
 
+/** The space's contact filter as a full JQL query, optionally narrowed to one issue. */
+function contactQuery(cfg: SpaceConfig, issueKey?: string): string {
+  return `project = "${cfg.spaceKey}"${issueKey ? ` AND key = "${issueKey}"` : ''} AND (${cfg.contactJql.trim()})`;
+}
+
+/** Keys of the space's issues matching its contact filter; empty when there is no filter. */
+async function contactKeys(client: JiraClient, cfg: SpaceConfig): Promise<Set<string>> {
+  const keys = new Set<string>();
+  if (cfg.contactJql.trim() === '') return keys;
+  for await (const issue of client.search(contactQuery(cfg), ['key'])) keys.add(issue.key);
+  return keys;
+}
+
 /**
- * Reads the leads of a space from Jira into leads_cache (upsert by issue key). Never writes to Jira:
- * a lead with an email but no status is `da contattare` in the cache only. Leads without a valid
- * email (or with an unrecognised status value) are skipped and counted.
+ * True when an issue without an Outreach stato may be contacted: it matches the space's contact filter (checked
+ * again with Jira right before a first contact). Without a filter, never.
+ */
+export async function matchesContactFilter(client: JiraClient, cfg: SpaceConfig, issueKey: string): Promise<boolean> {
+  if (!SPACE_KEY_RE.test(cfg.spaceKey) || cfg.contactJql.trim() === '') return false;
+  for await (const issue of client.search(contactQuery(cfg, issueKey), ['key'])) {
+    if (issue.key === issueKey) return true;
+  }
+  return false;
+}
+
+/** Throws when Jira does not accept the contact filter (bad JQL); runs one bounded search. */
+export async function checkContactFilter(client: JiraClient, cfg: SpaceConfig): Promise<void> {
+  if (cfg.contactJql.trim() === '') return;
+  for await (const _issue of client.search(contactQuery(cfg), ['key'])) return;
+}
+
+/**
+ * Reads the leads of a space from Jira into leads_cache (upsert by issue key). Never writes to Jira.
+ * An issue with an email but no status is a lead (`da contattare`, in the cache only) only when it matches the
+ * space's contact filter; otherwise it is skipped. Leads without a valid email (or with an unrecognised status
+ * value) are skipped and counted.
  * After a complete run, cache rows of the space that were not upserted are removed.
  */
 export async function syncLeads(
@@ -90,11 +125,20 @@ export async function syncLeads(
   let skipped = 0;
   const seen: string[] = [];
   const now = new Date().toISOString();
+  const leads: Lead[] = [];
   for await (const issue of client.search(jql, [...fieldIds, 'labels'])) {
     const labels = issue.fields.labels;
     if (Array.isArray(labels) && labels.includes(CONFIG_LABEL)) continue;
     const lead = parseLead(cfg.spaceKey, issue.key, issue.fields, cfg);
     if (!lead) {
+      skipped++;
+      continue;
+    }
+    leads.push(lead);
+  }
+  const marked = leads.some((l) => l.implicitStatus) ? await contactKeys(client, cfg) : new Set<string>();
+  for (const lead of leads) {
+    if (lead.implicitStatus && !marked.has(lead.issueKey)) {
       skipped++;
       continue;
     }

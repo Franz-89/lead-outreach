@@ -36,6 +36,7 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
             <LeaseSection spaceKey={spaceKey} space={space} onChanged={refresh} />
             <Limits cfg={cfg} onSaved={(c) => config.set(c)} />
             <Company cfg={cfg} onSaved={(c) => { config.set(c); shell.reload(); }} />
+            <ContactFilter cfg={cfg} onSaved={(c) => config.set(c)} />
           </>
         )}
       </Loaded>
@@ -412,6 +413,46 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
       {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
       {saved && <Notice tone="ok" live>Salvato.</Notice>}
       <div><button className="btn btn-primary" type="submit" disabled={busy || !dirty || company.trim() === '' || !/^[a-z]{2}$/.test(language)}>Salva</button></div>
+    </form>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ leads to contact
+
+function ContactFilter({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig) => void }) {
+  const current = cfg.contactJql ?? '';
+  const [jql, setJql] = useState(current);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [saved, setSaved] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await api.saveConfig(cfg.spaceKey, { contactJql: jql.trim() }));
+      setSaved(true);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="panel panel-pad stack" aria-labelledby="contact-title" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+      <h2 id="contact-title">Lead da contattare</h2>
+      <div className="field">
+        <label htmlFor="contactJql">Filtro JQL dei lead da contattare</label>
+        <input id="contactJql" className="input mono" maxLength={2000} placeholder="labels = da-contattare" value={jql} onChange={(e) => { setJql(e.target.value); setSaved(false); }} />
+        <span className="hint">
+          Facoltativo. Le issue senza «Outreach stato» vengono contattate solo se corrispondono a questo filtro. Se è vuoto,
+          si contattano solo le issue con «Outreach stato» impostato a «da contattare» (anche con la modifica in blocco di Jira).
+        </span>
+      </div>
+      {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
+      {saved && <Notice tone="ok" live>Filtro salvato.</Notice>}
+      <div><button className="btn btn-primary" type="submit" disabled={busy || jql.trim() === current}>Salva il filtro</button></div>
     </form>
   );
 }

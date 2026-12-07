@@ -29,6 +29,19 @@ const routes = (autoMode: boolean, spacePatch: Record<string, unknown> = {}, onP
 });
 const puts = (calls: Call[]) => calls.filter((c) => c.method === 'PUT' && c.path === '/api/spaces/HCASA/config');
 
+describe('contact filter', () => {
+  it('saves the JQL filter of the leads to contact, with its explanation', async () => {
+    const { calls } = mockFetch(routes(false, {}, (c) => ({ config: { ...config(false).config, ...(c.body as object) } })));
+    render(<Settings spaceKey="HCASA" />);
+    const input = (await screen.findByLabelText(/Filtro JQL dei lead da contattare/)) as HTMLInputElement;
+    expect(document.body.textContent).toMatch(/senza «Outreach stato»/);
+    fireEvent.change(input, { target: { value: 'labels = invia' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salva il filtro' }));
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]!.body).toEqual({ contactJql: 'labels = invia' });
+  });
+});
+
 describe('automatic mode', () => {
   it('turning it ON opens a confirmation that explains it; without confirmation nothing changes', async () => {
     const { calls } = mockFetch(routes(false));

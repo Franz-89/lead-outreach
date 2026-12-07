@@ -82,6 +82,11 @@ export const spaceConfigSchema = z.object({
   paused: z.boolean().default(false),
   /** The mailbox of the space is paused (spec 13): nothing leaves it, for any space. Written to every space using it. */
   mailboxPaused: z.boolean().default(false),
+  /**
+   * JQL filter (within the space) of the issues without an Outreach stato that are leads to contact. Empty: only
+   * issues explicitly set to `da contattare` are contacted.
+   */
+  contactJql: z.string().max(2000).default(''),
   limits: limitsSchema.default(() => limitsSchema.parse({})),
   fieldMap: fieldMapSchema,
   skipRoleAddresses: z.boolean().default(true),

@@ -1,5 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { JiraError } from '../jira/client.js';
+import { checkContactFilter } from '../jira/leads.js';
 import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
 import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
@@ -15,6 +17,7 @@ const configPatch = z.strictObject({
   allowExternalApproval: z.boolean().optional(),
   skipRoleAddresses: z.boolean().optional(),
   offer: z.string().optional(),
+  contactJql: z.string().max(2000).optional(),
   /** Values are checked by `spaceConfigSchema` after merging (hard cap at most 40, windows, ...). */
   limits: z
     .strictObject({
@@ -97,6 +100,16 @@ export const spaceRoutes =
         limits: { ...current.limits, ...defined(limits) },
         fieldMap: { ...current.fieldMap, ...defined(fieldMap) },
       });
+      if (next.contactJql !== current.contactJql) {
+        try {
+          await checkContactFilter(client, next);
+        } catch (err) {
+          if (err instanceof JiraError && err.status === 400) {
+            throw new HttpError(400, 'invalid-jql', 'Jira non accetta il filtro JQL dei lead da contattare: controlla la sintassi');
+          }
+          throw err;
+        }
+      }
       await writeSpaceConfig(client, key, next);
       await deps.runtime.refreshSpace(key);
       return { config: next };

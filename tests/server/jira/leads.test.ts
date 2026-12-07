@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { eq } from 'drizzle-orm';
 import { JiraClient } from '../../../src/server/jira/client.js';
-import { setLeadStatus, syncLeads } from '../../../src/server/jira/leads.js';
+import { parseLead, setLeadStatus, syncLeads } from '../../../src/server/jira/leads.js';
 import { spaceConfigSchema, type SpaceConfig } from '../../../src/shared/schemas.js';
 import { openDb, type Db } from '../../../src/server/db/index.js';
 import { leadsCache } from '../../../src/server/db/schema.js';
@@ -45,9 +45,10 @@ const cfg: SpaceConfig = spaceConfigSchema.parse({
   offer: 'x',
 });
 
-function lead(summary: string, fields: Record<string, unknown>) {
-  const issue = fake.addIssue('LO', summary, []);
-  Object.assign(issue.fields, fields);
+/** An issue of the space; marked `da contattare` unless `fields` sets the status (undefined = no status). */
+function lead(summary: string, fields: Record<string, unknown>, labels: string[] = []) {
+  const issue = fake.addIssue('LO', summary, labels);
+  Object.assign(issue.fields, { customfield_8: { value: 'da contattare' } }, fields);
   return issue;
 }
 
@@ -69,9 +70,10 @@ describe('syncLeads', () => {
     const fresh = lead('Fresh', { customfield_1: 'new@lead.example' });
     lead('No email', { customfield_2: 'Ghost' });
     lead('Bad email', { customfield_1: 'not-an-email' });
+    const unmarked = lead('Unmarked', { customfield_1: 'other@lead.example', customfield_8: undefined });
 
     const res = await syncLeads(client, cfg, db);
-    expect(res).toEqual({ added: 2, updated: 0, skipped: 2, removed: 0 });
+    expect(res).toEqual({ added: 2, updated: 0, skipped: 3, removed: 0 });
     expect(fake.searchLog[0]).toBe(
       'project = "LO" AND (labels is EMPTY OR labels != lead-outreach-config)',
     );
@@ -92,7 +94,27 @@ describe('syncLeads', () => {
     });
     const freshRow = db.select().from(leadsCache).where(eq(leadsCache.issueKey, fresh.key)).get()!;
     expect(freshRow.outreachStatus).toBe('da contattare');
-    expect(fresh.fields.customfield_8).toBeUndefined(); // sync never writes to Jira
+    // Without a status and without a contact filter an issue is not a lead; sync never writes to Jira.
+    expect(db.select().from(leadsCache).where(eq(leadsCache.issueKey, unmarked.key)).get()).toBeUndefined();
+    expect(unmarked.fields.customfield_8).toBeUndefined();
+  });
+
+  it('with a contact filter, an issue without status is a lead only when it matches the filter', async () => {
+    const matching = lead('Match', { customfield_1: 'a@x.example', customfield_8: undefined }, ['invia']);
+    const other = lead('Other', { customfield_1: 'b@x.example', customfield_8: undefined });
+    const explicit = lead('Explicit', { customfield_1: 'c@x.example' });
+    const res = await syncLeads(client, { ...cfg, contactJql: 'labels = invia' }, db);
+    expect(res).toEqual({ added: 2, updated: 0, skipped: 1, removed: 0 });
+    expect(fake.searchLog).toContain('project = "LO" AND (labels = invia)');
+    const keys = db.select().from(leadsCache).all().map((r) => r.issueKey).sort();
+    expect(keys).toEqual([matching.key, explicit.key].sort());
+    expect(db.select().from(leadsCache).where(eq(leadsCache.issueKey, matching.key)).get()!.outreachStatus).toBe('da contattare');
+    expect(other.fields.customfield_8).toBeUndefined();
+  });
+
+  it('parseLead tells an explicit status from an implicit one', () => {
+    expect(parseLead('LO', 'LO-1', { customfield_1: 'a@x.example' }, cfg)).toMatchObject({ status: 'da contattare', implicitStatus: true });
+    expect(parseLead('LO', 'LO-1', { customfield_1: 'a@x.example', customfield_8: { value: 'da contattare' } }, cfg)?.implicitStatus).toBeUndefined();
   });
 
   it('upserts by issue key on a second sync', async () => {

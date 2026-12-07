@@ -8,7 +8,7 @@ import { checkRecipient } from '../health/recipient.js';
 import type { HealthService } from '../health/service.js';
 import { logActivity, readActivity } from '../jira/activity.js';
 import type { JiraClient } from '../jira/client.js';
-import { parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
+import { matchesContactFilter, parseLead, setLeadStatus, type Lead, type OutreachStatus } from '../jira/leads.js';
 import { readExclusions as readExclusionsDefault, type Exclusion } from '../jira/space-config.js';
 import { emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
@@ -468,6 +468,16 @@ export class SendLoop {
     }
     if (!lead) return cancel('invalid-lead');
     if (lead.status !== EXPECTED_STATUS[kind]) return cancel(`status-changed: ${lead.status}`);
+    // No Outreach stato in Jira: a lead only when the space's contact filter still matches it.
+    if (kind === 'first' && lead.implicitStatus) {
+      let marked: boolean;
+      try {
+        marked = await matchesContactFilter(client, cfg, lead.issueKey);
+      } catch (err) {
+        return defer(now.plus({ minutes: CLAIM_RETRY_MIN }), `jira-unreachable: ${message(err)}`);
+      }
+      if (!marked) return cancel('not-marked');
+    }
     if (kind !== 'reply' && lead.nextSendAt) {
       const due = DateTime.fromISO(lead.nextSendAt);
       if (due.isValid && due > now) return defer(due, 'rescheduled-in-jira');

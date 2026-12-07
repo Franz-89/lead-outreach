@@ -1,6 +1,7 @@
+import { http, HttpResponse } from 'msw';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { readSpaceConfig } from '../../../src/server/jira/space-config.js';
-import { makeHarness, server } from './harness.js';
+import { BASE, makeHarness, server } from './harness.js';
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
@@ -16,6 +17,25 @@ describe('space routes', () => {
     expect(res.json.issues.some((i: { path: string }) => i.path === 'limits.hardCap')).toBe(true);
     expect((await readSpaceConfig(h.client, 'LO'))?.limits.hardCap).toBe(40);
     expect(h.runtime.calls).not.toContain('refresh LO');
+  });
+
+  it('PUT checks the contact filter with Jira: invalid JQL is 400 invalid-jql and nothing is written', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    server.use(
+      http.post(`${BASE}/rest/api/3/search/jql`, async ({ request }) => {
+        const { jql } = (await request.clone().json()) as { jql: string };
+        if (jql.includes('labelz')) return HttpResponse.json({ errorMessages: ['Field labelz does not exist'] }, { status: 400 });
+        return undefined; // every other search goes to the fake
+      }),
+    );
+    const bad = await h.inject('PUT', '/api/spaces/LO/config', { contactJql: 'labelz = invia' });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toBe('invalid-jql');
+    expect((await readSpaceConfig(h.client, 'LO'))?.contactJql).toBe('');
+    const ok = await h.inject('PUT', '/api/spaces/LO/config', { contactJql: 'labels = invia' });
+    expect(ok.status).toBe(200);
+    expect((await readSpaceConfig(h.client, 'LO'))?.contactJql).toBe('labels = invia');
   });
 
   it('PUT merges a partial change, keeps the rest and tells the runtime', async () => {
