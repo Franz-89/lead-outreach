@@ -990,6 +990,22 @@ describe('recoverClaims', () => {
     expect(h.jira.field('LO-1', fieldMap.nextSendAt)).toBe(planFollowUp(T0, 1, [4, 9]).toUTC().toISO());
   });
 
+  it('a lead that cannot be recovered does not stop the others, and is reported', async () => {
+    const h = harness();
+    h.jira.addLead('LO-1', 'a@a.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.x@a.example>' });
+    h.jira.addLead('LO-2', 'b@b.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.y@b.example>' });
+    const update = h.jira.updateFields.bind(h.jira);
+    h.jira.updateFields = async (key, fields) => {
+      if (key === 'LO-1') throw new Error('issue locked');
+      return update(key, fields);
+    };
+    const failures: [string, string][] = [];
+    const touched = await recoverClaims(h.jira.asClient(), h.cfgs.LO!, h.db, T0, undefined, (issueKey, err) => failures.push([issueKey, (err as Error).message]));
+    expect(touched).toEqual(['LO-2']);
+    expect(h.jira.status('LO-2')).toBe('richiede attenzione');
+    expect(failures).toEqual([['LO-1', 'issue locked']]);
+  });
+
   it('moves leads left in "invio in corso" to richiede attenzione', async () => {
     const h = harness();
     h.jira.addLead('LO-1', 'a@a.example', 'invio in corso', { [fieldMap.threadIds]: '<lo.x@a.example>' });

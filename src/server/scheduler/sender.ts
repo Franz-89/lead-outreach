@@ -785,6 +785,9 @@ export async function recoverClaims(
   db?: Db,
   now: DateTime = DateTime.utc(),
   events?: EventSink,
+  /** A lead that could not be recovered; the others are still handled. Without it the failure is logged. */
+  onLeadError: (issueKey: string, err: unknown) => void = (issueKey, err) =>
+    console.warn(`${issueKey}: recovery of interrupted send failed: ${message(err)}`),
 ): Promise<string[]> {
   const map = cfg.fieldMap;
   const fieldNumber = /^customfield_(\d+)$/.exec(map.outreachStatus)?.[1];
@@ -798,25 +801,33 @@ export async function recoverClaims(
     const threads = typeof issue.fields[map.threadIds] === 'string' ? (issue.fields[map.threadIds] as string).split('\n') : [];
     stuck.push({ key: issue.key, lastMessageId: threads.map((t) => t.trim()).filter(Boolean).at(-1) ?? 'n/a' });
   }
+  const touched: string[] = [];
   for (const { key, lastMessageId } of stuck) {
-    // The email did leave (local send_log says so): finish the bookkeeping instead of flagging.
-    const sent = db
-      ? db.select().from(sendLog).where(and(eq(sendLog.messageId, lastMessageId), eq(sendLog.result, 'sent'))).get()
-      : undefined;
-    if (sent) {
-      await finalizeSent(client, db!, cfg, sent);
-      continue;
+    try {
+      // The email did leave (local send_log says so): finish the bookkeeping instead of flagging.
+      const sent = db
+        ? db.select().from(sendLog).where(and(eq(sendLog.messageId, lastMessageId), eq(sendLog.result, 'sent'))).get()
+        : undefined;
+      if (sent) {
+        await finalizeSent(client, db!, cfg, sent);
+        touched.push(key);
+        continue;
+      }
+      await setLeadStatus(client, cfg, key, 'richiede attenzione', {}, db);
+      emitLeadTransition(events, { spaceKey: cfg.spaceKey, issueKey: key, from: 'invio in corso', to: 'richiede attenzione' });
+      touched.push(key);
+      await logActivity(client, key, {
+        direction: 'out',
+        at: iso(now),
+        subject: NOT_CONFIRMED_NOTE,
+        body: NOT_CONFIRMED_NOTE,
+        messageId: lastMessageId,
+        note: NOT_CONFIRMED_NOTE,
+      });
+    } catch (err) {
+      // The lead stays in "invio in corso" (never sent from there) and is tried again at the next activation.
+      onLeadError(key, err);
     }
-    await setLeadStatus(client, cfg, key, 'richiede attenzione', {}, db);
-    emitLeadTransition(events, { spaceKey: cfg.spaceKey, issueKey: key, from: 'invio in corso', to: 'richiede attenzione' });
-    await logActivity(client, key, {
-      direction: 'out',
-      at: iso(now),
-      subject: NOT_CONFIRMED_NOTE,
-      body: NOT_CONFIRMED_NOTE,
-      messageId: lastMessageId,
-      note: NOT_CONFIRMED_NOTE,
-    });
   }
-  return stuck.map((s) => s.key);
+  return touched;
 }

@@ -610,7 +610,9 @@ ${token}` : '';
     // A lease flap must not flag a send still in flight as "not confirmed".
     await entry.sending?.catch(() => undefined);
     try {
-      const touched = await recoverClaims(client, cfg(), this.opts.db, this.now(), this.events);
+      const touched = await recoverClaims(client, cfg(), this.opts.db, this.now(), this.events, (issueKey, err) =>
+        this.warn(`${key}: recovery of interrupted sends failed for ${issueKey}: ${message(err)}`),
+      );
       if (touched.length > 0) this.warn(`${key}: ${touched.length} interrupted send(s) need a look: ${touched.join(', ')}`);
     } catch (err) {
       this.warn(`${key}: recovery of interrupted sends failed: ${message(err)}`);
