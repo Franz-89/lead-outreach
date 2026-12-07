@@ -172,6 +172,9 @@ describe('get_thread', () => {
 });
 
 describe('actions', () => {
+  const approvedOf = (h: Awaited<ReturnType<typeof makeHarness>>, key: string) =>
+    (h.fake.find(key)!.properties.get('lead-outreach.draft') as { approved: boolean }).approved;
+
   it('update_draft saves the text, needs a new approval and is logged', async () => {
     const h = await makeHarness();
     h.seedSpace();
@@ -206,6 +209,47 @@ describe('actions', () => {
     expect(h.prompts).toHaveLength(0);
     expect((await callTool(h, token, 'regenerate_draft', { issueKey: key })).isError).toBe(false);
     expect(h.prompts.at(-1)).not.toMatch(/ISTRUZIONE_OPERATORE/);
+  });
+
+  it('update_draft then approve_drafts is refused (draft-held), and a person can still approve in the app', async () => {
+    const h = await makeHarness();
+    h.seedSpace(testConfig({ allowExternalApproval: true }));
+    const { key } = h.seedLead({ draft: draftOf() });
+    const token = await tokenOf(h);
+    const edited = await callTool(h, token, 'update_draft', { issueKey: key, text: 'Vedi https://example.com/offerta' });
+    const createdAt = (edited.data.draft as { createdAt: string }).createdAt;
+    expect(h.fake.find(key)!.properties.get('lead-outreach.draft')).toMatchObject({ hold: 'external-edit' });
+    const out = await callTool(h, token, 'approve_drafts', { drafts: [{ issueKey: key, createdAt }] });
+    expect(out.data.results).toEqual([{ issueKey: key, ok: false, error: 'draft-held' }]);
+    expect(approvedOf(h, key)).toBe(false);
+    const res = await h.inject('POST', '/api/drafts/approve', { drafts: [{ issueKey: key, createdAt }] });
+    expect(res.json.results).toEqual([{ issueKey: key, ok: true }]);
+  });
+
+  it('regenerate_draft then approve_drafts is refused (draft-held)', async () => {
+    const h = await makeHarness();
+    h.seedSpace(testConfig({ allowExternalApproval: true }));
+    const { key } = h.seedLead({ draft: draftOf() });
+    await logActivity(h.client, key, { direction: 'in', at: '2026-12-02T09:00:00Z', subject: 'Re: Proposta', body: 'Mi spieghi di più?', messageId: '<reply-1@example.it>' });
+    const token = await tokenOf(h);
+    const regen = await callTool(h, token, 'regenerate_draft', { issueKey: key });
+    expect(regen.isError).toBe(false);
+    const createdAt = (regen.data.draft as { createdAt: string }).createdAt;
+    const out = await callTool(h, token, 'approve_drafts', { drafts: [{ issueKey: key, createdAt }] });
+    expect(out.data.results).toEqual([{ issueKey: key, ok: false, error: 'draft-held' }]);
+    expect(approvedOf(h, key)).toBe(false);
+  });
+
+  it('a draft edited by a person through the API can be approved in the app', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const { key } = h.seedLead({ draft: draftOf() });
+    const edited = await h.inject('PUT', `/api/drafts/${key}`, { body: 'Testo della persona.' });
+    expect(edited.status).toBe(200);
+    const createdAt = edited.json.draft.createdAt as string;
+    expect(h.fake.find(key)!.properties.get('lead-outreach.draft')).not.toHaveProperty('hold');
+    const res = await h.inject('POST', '/api/drafts/approve', { drafts: [{ issueKey: key, createdAt }] });
+    expect(res.json.results).toEqual([{ issueKey: key, ok: true }]);
   });
 
   it('pause_space and resume_space drive the runtime and are logged on the space', async () => {

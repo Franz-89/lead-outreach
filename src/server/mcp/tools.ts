@@ -149,11 +149,11 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
     // ------------------------------------------------------------------ actions
     def({
       name: 'update_draft',
-      description: 'Sostituisce il testo di una bozza di risposta (lead in «da approvare»). Il nuovo testo va approvato di nuovo da una persona.',
+      description: 'Sostituisce il testo di una bozza di risposta (lead in «da approvare»). Il nuovo testo non passa i controlli di sicurezza: va approvato di nuovo da una persona, dall’app.',
       input: z.strictObject({ issueKey, text: z.string().min(1).max(MAX_BODY_CHARS) }),
       readOnly: false,
       async run({ issueKey: key, text }) {
-        const result = await updateDraft(deps, key, { body: text });
+        const result = await updateDraft(deps, key, { body: text }, { external: true });
         return { ...result, ...(await audit({ issueKey: key }, 'update_draft', 'Testo della bozza modificato.')) } satisfies Audited<typeof result>;
       },
     }),
@@ -163,7 +163,7 @@ export function buildTools(deps: ApiDeps): ToolDef[] {
       input: z.strictObject({ issueKey, hint: z.string().max(MAX_HINT_CHARS).optional() }),
       readOnly: false,
       async run({ issueKey: key, hint }) {
-        const result = await regenerateDraft(deps, key, hint);
+        const result = await regenerateDraft(deps, key, hint, { external: true });
         return { ...result, ...(await audit({ issueKey: key }, 'regenerate_draft', hint ? 'Bozza rigenerata con un’istruzione dell’operatore.' : 'Bozza rigenerata.')) } satisfies Audited<typeof result>;
       },
     }),

@@ -9,7 +9,7 @@ export const DRAFT_PROPERTY = 'lead-outreach.draft';
 export const MAX_BODY_CHARS = 12_000;
 
 /** Why a draft may not be approved by an external AI client (a person still can). */
-export const HOLD_REASONS = ['keyword', 'draft-check', 'not-substantive', 'keywords-missing', 'richiede-attenzione-history'] as const;
+export const HOLD_REASONS = ['keyword', 'draft-check', 'not-substantive', 'keywords-missing', 'richiede-attenzione-history', 'external-edit'] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 
 export const draftSchema = z.object({

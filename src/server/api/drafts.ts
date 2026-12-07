@@ -117,7 +117,8 @@ export interface DraftEdit {
  * Replaces the text of a draft of a lead in `da approvare`. An edited text is a new version (new `createdAt`): it must
  * be approved again, and a reply already queued with the old text is withdrawn.
  */
-export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEdit) {
+/** `external`: the text comes from an external AI client (MCP) and never went through the draft checks: only a person may approve it. */
+export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEdit, opts: { external?: boolean } = {}) {
   const { status, client } = await liveStatus(deps, issueKey);
   if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può modificare`);
   const draft = await readDraft(client, issueKey);
@@ -128,6 +129,7 @@ export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEd
     body: edit.body,
     approved: false,
     createdAt: nowOf(deps).toISOString(),
+    ...(opts.external ? { hold: 'external-edit' as const } : {}),
   };
   await saveDraft(client, issueKey, next);
   cancelQueuedReply(deps, issueKey);
@@ -138,7 +140,7 @@ export async function updateDraft(deps: ApiDeps, issueKey: string, edit: DraftEd
  * Asks the AI for a new draft of the last received reply. `operatorHint` (a person's instruction, capped by the
  * caller) goes to the AI outside the untrusted email block.
  */
-export async function regenerateDraft(deps: ApiDeps, issueKey: string, operatorHint?: string) {
+export async function regenerateDraft(deps: ApiDeps, issueKey: string, operatorHint?: string, opts: { external?: boolean } = {}) {
   const { cfg, status, client } = await liveStatus(deps, issueKey);
   if (status !== 'da approvare') throw new HttpError(409, 'not-editable', `Il lead è in stato «${status}»: la bozza non si può rigenerare`);
   const draft = await readDraft(client, issueKey);
@@ -176,7 +178,14 @@ ${cfg.company}` : cfg.company;
 
 ${signature}`;
   if (body.length > MAX_BODY_CHARS) throw new HttpError(409, 'draft-too-long', 'La bozza generata è troppo lunga');
-  const next: ReplyDraft = { ...draft, body, language, approved: false, createdAt: nowOf(deps).toISOString() };
+  const next: ReplyDraft = {
+    ...draft,
+    body,
+    language,
+    approved: false,
+    createdAt: nowOf(deps).toISOString(),
+    ...(opts.external ? { hold: 'external-edit' as const } : {}),
+  };
   await saveDraft(client, issueKey, next);
   cancelQueuedReply(deps, issueKey);
   return { draft: view(next), classificazione: analysis.classificazione };
