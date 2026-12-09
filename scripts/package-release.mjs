@@ -47,15 +47,30 @@ try {
   mkdirSync(outDir, { recursive: true });
   const zipPath = join(outDir, zipName);
   rmSync(zipPath, { force: true });
-  // Windows bsdtar: -a picks the zip format from the extension.
-  // Prefer System32 bsdtar: a GNU tar earlier on PATH (Git for Windows) would not write a zip.
-  const bsdtar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-  execFileSync(process.platform === 'win32' && existsSync(bsdtar) ? bsdtar : 'tar', ['-a', '-cf', zipPath, '-C', stage, 'dist', 'node_modules', 'drizzle', 'package.json', 'launcher'], {
-    stdio: 'inherit',
-  });
+  const contents = ['dist', 'node_modules', 'drizzle', 'package.json', 'launcher'];
+  if (has7zip()) {
+    // 7-Zip (preinstalled on GitHub's Windows runners): System32 tar.exe crashes there on the large node_modules tree.
+    execFileSync('7z', ['a', '-tzip', '-mx=7', zipPath, ...contents], { cwd: stage, stdio: 'inherit' });
+  } else {
+    // Windows bsdtar: -a picks the zip format from the extension.
+    // Prefer System32 bsdtar: a GNU tar earlier on PATH (Git for Windows) would not write a zip.
+    const bsdtar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    execFileSync(process.platform === 'win32' && existsSync(bsdtar) ? bsdtar : 'tar', ['-a', '-cf', zipPath, '-C', stage, ...contents], {
+      stdio: 'inherit',
+    });
+  }
   const hash = createHash('sha256').update(readFileSync(zipPath)).digest('hex');
   writeFileSync(`${zipPath}.sha256`, `${hash}  ${zipName}\n`);
   console.log(`Created ${zipPath}\nSHA-256 ${hash}`);
 } finally {
   rmSync(stage, { recursive: true, force: true });
+}
+
+function has7zip() {
+  try {
+    execFileSync('7z', ['i'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
 }
