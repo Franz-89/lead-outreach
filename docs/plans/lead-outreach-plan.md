@@ -809,9 +809,9 @@ Spec §13-bis.
 
 **File:** `.github/workflows/release.yml`, `scripts/package-release.mjs`
 
-- [ ] **Passo 1:** al push di un tag `v*`: su `windows-latest`, su Node 22 `npm ci --ignore-scripts` (tutti i moduli nativi sono N-API con binari precompilati, quindi un solo pacchetto), test, `npm run build`, `npm prune --omit=dev --ignore-scripts`, zip con `dist/`, `node_modules/`, `drizzle/`, `package.json`, `launcher/`; nome `lead-outreach-vX.Y.Z-win-x64.zip` più il file `.sha256`
-- [ ] **Passo 2:** crea la release con i pacchetti allegati
-- [ ] **Passo 3:** prova con un tag di prova (`v0.0.0-test`, poi eliminato) e verifica che i pacchetti si scarichino; commit
+- [x] **Passo 1:** al push di un tag `v*`: su `windows-latest`, su Node 22 `npm ci --ignore-scripts` (tutti i moduli nativi sono N-API con binari precompilati, quindi un solo pacchetto), test, `npm run build`, `npm prune --omit=dev --ignore-scripts`, zip con `dist/`, `node_modules/`, `drizzle/`, `package.json`, `launcher/`; nome `lead-outreach-vX.Y.Z-win-x64.zip` più il file `.sha256`
+- [x] **Passo 2:** crea la release con i pacchetti allegati
+- [x] **Passo 3:** prova con un tag di prova (`v0.0.0-test`, poi eliminato) e verifica che i pacchetti si scarichino; commit
 
 ### Task 10.4: Installazione e documentazione
 
