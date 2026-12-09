@@ -1,6 +1,7 @@
 // Builds the Windows release package. Run after `npm run build` and `npm prune --omit=dev`.
 // Usage: node scripts/package-release.mjs [<tag>] [--dry-run]
-// The tag can also come from GITHUB_REF_NAME; it must equal `v<version>` of package.json.
+// The tag can also come from GITHUB_REF_NAME; it must equal `v<version>` of package.json, or `v<version>-<suffix>`
+// for a test prerelease (the launcher never installs prereleases).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ const entries = ['dist', 'node_modules', 'drizzle', 'package.json', 'launcher/la
 const zipName = `lead-outreach-v${version}-win-x64-abi${process.versions.modules}.zip`;
 const outDir = join(root, 'release');
 
-if (tag && tag !== `v${version}`) {
+if (tag && tag !== `v${version}` && !tag.startsWith(`v${version}-`)) {
   console.error(`Tag "${tag}" does not match package.json version (expected "v${version}").`);
   process.exit(1);
 }
