@@ -101,7 +101,7 @@ describe('setup routes', () => {
 
   it('POST /setup/jira saves the token in the keyring store only, and the site in the settings', async () => {
     const h = await makeHarness({ jira: false });
-    h.settings.current = { ai: { provider: 'claude' }, mailboxes: [] };
+    h.settings.current = { ai: { provider: 'claude' }, mailboxes: [], autoUpdate: true };
     const res = await h.inject('POST', '/api/setup/jira', { baseUrl: 'https://x.atlassian.net', email: 'me@x.it', token: 'tok-secret-xyz' });
     expect(res.status).toBe(200);
     expect(await h.secrets.get('jira-token')).toBe('tok-secret-xyz');

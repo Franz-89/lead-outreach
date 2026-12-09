@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, type SpaceInfo } from '../api';
+import { api, type SpaceInfo, type VersionView } from '../api';
 import { Chip } from '../components/Badges';
 import { Dialog } from '../components/Dialog';
 import { leaseView } from '../components/lease';
@@ -18,6 +18,7 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
   const config = useAsync(() => api.config(spaceKey), [spaceKey]);
   const spaces = useAsync(() => api.spaces(), [spaceKey]);
   const settings = useAsync(() => api.settings(), []);
+  const version = useAsync(() => api.version(), []);
   const shell = useSpaces();
   const space = spaces.data?.find((s) => s.key === spaceKey);
 
@@ -42,6 +43,9 @@ export function Settings({ spaceKey }: { spaceKey: string }) {
       </Loaded>
       <Loaded state={settings} what="le impostazioni di questo PC">
         {(s) => <ThisPc settings={s} onChanged={settings.reload} />}
+      </Loaded>
+      <Loaded state={version} what="la versione dell’app">
+        {(v) => <Updates view={v} onChanged={version.reload} />}
       </Loaded>
       <McpConnect />
       <Webhooks />
@@ -554,6 +558,90 @@ function ThisPc({ settings, onChanged }: { settings: Awaited<ReturnType<typeof a
           ))}
         </div>
       </fieldset>
+      {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------ updates
+
+/** Plain-language state of the automatic update, from the status file the launcher writes. */
+export function updateState(v: VersionView): { label: string; tone: 'ok' | 'warn' | 'bad' | 'info'; detail?: string } {
+  const st = v.status;
+  if (!v.launcher || !st) return { label: 'Aggiornamenti non gestiti', tone: 'info' };
+  if (st.state === 'checking') return { label: 'Controllo in corso', tone: 'info' };
+  if (st.state === 'downloading') return { label: `Scarico la versione ${st.latest ?? ''}`.trim(), tone: 'info' };
+  if (st.state === 'installing') return { label: 'Installazione in corso', tone: 'info', detail: 'L’app si riavvia da sola alla fine.' };
+  if (st.state === 'error') return { label: 'Errore nell’aggiornamento', tone: 'bad', detail: st.error ?? undefined };
+  if (st.latest && st.latest !== st.current) {
+    if (st.rejected.includes(st.latest)) {
+      return { label: `La versione ${st.latest} non è partita`, tone: 'warn', detail: 'Siamo tornati alla versione precedente. Non la riproviamo finché non esce una versione più nuova.' };
+    }
+    return { label: `Nuova versione ${st.latest} disponibile`, tone: 'warn', detail: view_autoOff(v) };
+  }
+  return { label: 'Aggiornata', tone: 'ok' };
+}
+
+const view_autoOff = (v: VersionView): string | undefined => (v.autoUpdate ? undefined : 'Gli aggiornamenti automatici sono spenti: accendili per installarla.');
+
+function Updates({ view, onChanged }: { view: VersionView; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [checked, setChecked] = useState(false);
+  const state = updateState(view);
+  const st = view.status;
+  const working = st?.state === 'checking' || st?.state === 'downloading' || st?.state === 'installing';
+
+  async function run(fn: () => Promise<unknown>, afterCheck = false) {
+    setBusy(true);
+    setError(null);
+    setChecked(false);
+    try {
+      await fn();
+      if (afterCheck) setChecked(true);
+      onChanged();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel panel-pad stack" aria-labelledby="updates-title">
+      <h2 id="updates-title">Aggiornamenti</h2>
+      <dl className="kv">
+        <dt>Versione in uso</dt>
+        <dd>{view.version}</dd>
+        <dt>Stato</dt>
+        <dd data-testid="update-state">
+          <Chip tone={state.tone}>{state.label}</Chip>
+          {state.detail && <span className="hint" style={{ display: 'block' }}>{state.detail}</span>}
+        </dd>
+        <dt>Ultimo controllo</dt>
+        <dd>{st?.checkedAt ? fmtDateTime(st.checkedAt) : 'Mai'}</dd>
+      </dl>
+      <label className="switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={view.autoUpdate}
+          disabled={busy}
+          aria-label="Aggiornamenti automatici"
+          onChange={() => void run(() => api.setAutoUpdate(!view.autoUpdate))}
+        />
+        <span>
+          <strong>Aggiornamenti automatici</strong>
+          <span className="hint" style={{ display: 'block' }}>
+            {view.autoUpdate ? 'Le nuove versioni si installano da sole, senza interrompere un invio.' : 'Le nuove versioni non si installano finché non lo riaccendi.'}
+          </span>
+        </span>
+      </label>
+      <div className="row">
+        <button className="btn" disabled={busy || !view.launcher || working} onClick={() => void run(() => api.checkUpdates(), true)}>Controlla ora</button>
+        {!view.launcher && <span className="hint">Disponibile solo avviando l’app con start.cmd (non con npm start).</span>}
+      </div>
+      {checked && <Notice tone="ok" live>Controllo richiesto.</Notice>}
       {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
     </section>
   );

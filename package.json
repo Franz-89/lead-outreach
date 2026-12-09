@@ -18,7 +18,8 @@
     "test:integration": "vitest run --config vitest.int.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "package:release": "node scripts/package-release.mjs"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",

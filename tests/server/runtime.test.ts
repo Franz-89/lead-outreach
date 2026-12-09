@@ -312,7 +312,7 @@ describe('Runtime', () => {
   });
 
   it('without Jira credentials it idles: no space, no lease, API says jira-not-configured', async () => {
-    r.settings.current = { ai: { provider: 'claude' }, mailboxes: [] };
+    r.settings.current = { ai: { provider: 'claude' }, mailboxes: [], autoUpdate: true };
     await r.runtime.start();
     await r.runtime.idle();
     expect(r.scheduler.active(SEND_INTERVAL_MS)).toHaveLength(0);

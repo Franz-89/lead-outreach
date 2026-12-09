@@ -21,7 +21,42 @@ Tutto gira sul tuo PC: il database è un file SQLite locale e le credenziali (to
 - Un account Jira Cloud con un **token API** (si crea da id.atlassian.com, sezione Sicurezza) e almeno una casella IONOS.
 - Per la deliverability leggi `docs/setup-ionos.md`; per gli aspetti legali `docs/legal-note.md`.
 
-## Installazione
+## Installazione consigliata (con aggiornamenti automatici)
+
+Serve solo **Node.js 22 o successivo**: niente Git, niente compilazione. Da PowerShell:
+
+```
+irm https://raw.githubusercontent.com/Franz-89/lead-outreach/main/scripts/install.ps1 | iex
+```
+
+Lo script scarica l'ultima release da GitHub in `%LOCALAPPDATA%\LeadOutreach`, controlla il SHA-256 del pacchetto e crea il collegamento **Lead Outreach** sul desktop. Per far partire l'app anche all'avvio di Windows lancia lo script da una copia del repo con `-Autostart`. Rilanciarlo aggiorna all'ultima versione. Non tocca mai i tuoi dati in `%APPDATA%\lead-outreach`.
+
+Finché lo script non è sul ramo `main`, l'indirizzo sopra non funziona: da una copia del repo esegui `powershell -ExecutionPolicy Bypass -File scripts\install.ps1` (aggiungi `-Autostart` se vuoi).
+
+Avvia l'app dal collegamento e apri **http://localhost:4780**.
+
+### Come funzionano gli aggiornamenti automatici
+
+- Il collegamento avvia un piccolo programma (il launcher) che fa partire l'app e, all'avvio e **ogni 6 ore**, controlla se su GitHub c'è una release più nuova.
+- Se l'interruttore "Aggiornamenti automatici" in Configurazione è acceso, scarica il pacchetto giusto per la tua versione di Node, controlla il SHA-256 e passa alla nuova versione **aspettando che l'eventuale invio in corso sia finito**.
+- Se la nuova versione non si avvia, il launcher torna da solo alla precedente e non riprova quella versione finché non esce una release più nuova (rollback).
+- Prima di ogni cambio di versione il database viene copiato in `%APPDATA%\lead-outreach\backups`.
+- Da Configurazione puoi vedere la versione in uso, spegnere gli aggiornamenti automatici e premere "Controlla ora".
+
+### Passare da un'installazione con `git clone`
+
+I dati sono condivisi (stanno in `%APPDATA%\lead-outreach`): basta **fermare la vecchia app** (`Ctrl+C`), eseguire lo script qui sopra e avviare dal nuovo collegamento. Due copie non devono girare insieme sullo stesso PC. La vecchia cartella si può cancellare quando tutto funziona.
+
+### Pubblicare un aggiornamento (per chi mantiene il progetto)
+
+```
+npm version patch   # oppure minor
+git push --follow-tags
+```
+
+`npm version` aggiorna `package.json` e crea il tag `vX.Y.Z`; il push del tag fa partire il workflow `Release`, che esegue i test, compila i pacchetti per Node 22, 24 e 26 e pubblica la release su GitHub. Un tag con un trattino (per esempio `v0.0.0-test`) diventa una pre-release, che gli utenti non ricevono.
+
+## Installazione per sviluppatori (git clone)
 
 Serve anche **Git**. Da PowerShell, nella cartella dove vuoi il progetto:
 

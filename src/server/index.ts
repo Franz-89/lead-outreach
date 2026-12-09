@@ -8,6 +8,7 @@ import { defaultDbFile, openDb } from './db/index.js';
 import { createMockApp, MOCK_BANNER, mockRequested } from './mock/index.js';
 import { appPort } from './port.js';
 import { Runtime } from './runtime.js';
+import { listenToLauncher } from './update/launcher-ipc.js';
 
 const port = appPort();
 const host = '127.0.0.1';
@@ -47,6 +48,8 @@ const shutdown = async (): Promise<void> => {
 };
 process.on('SIGINT', () => void shutdown());
 process.on('SIGTERM', () => void shutdown());
+// Started by the launcher (IPC channel): it asks for the same graceful stop as Ctrl+C.
+listenToLauncher(() => void shutdown());
 
 // After the server is listening: the first pass may take a while (Jira, inbox) and must not delay the UI.
 await runtime?.start();

@@ -99,6 +99,7 @@ export async function makeHarness(
     current: {
       jira: { baseUrl: BASE, email: 'me@example.com' },
       ai: { provider: 'claude' as const },
+      autoUpdate: true,
       mailboxes: [{ address: MAILBOX, displayName: 'Sales Acme', smtpHost: 'smtp.ionos.it', smtpPort: 465, imapHost: 'imap.ionos.it', imapPort: 993, firstUseDate: '2026-11-01' }],
     } as LocalSettings,
   };

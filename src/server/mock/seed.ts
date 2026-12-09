@@ -288,6 +288,7 @@ export async function seedMock(w: MockWorld): Promise<void> {
     mailbox('ordini@hermescasa.example', 'Ordini Hermes Casa', 3),
   ];
   settings.save({
+    autoUpdate: true,
     jira: { baseUrl: 'https://mock.atlassian.example', email: 'utente@prova.example' },
     ai: { provider: 'claude' },
     mailboxes,

@@ -20,7 +20,7 @@ const mailbox = {
 
 describe('local settings', () => {
   it('returns defaults when the file is missing', () => {
-    expect(loadSettings(temp())).toEqual({ ai: { provider: 'claude' }, mailboxes: [] });
+    expect(loadSettings(temp())).toEqual({ ai: { provider: 'claude' }, mailboxes: [], autoUpdate: true });
   });
   it('round-trips and applies IONOS defaults to mailboxes', () => {
     const dir = temp();

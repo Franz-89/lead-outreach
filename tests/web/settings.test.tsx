@@ -24,6 +24,7 @@ const routes = (autoMode: boolean, spacePatch: Record<string, unknown> = {}, onP
   'GET /api/spaces/HCASA/config': config(autoMode),
   'GET /api/spaces': space(spacePatch),
   'GET /api/webhooks': { webhooks: [], eventTypes: [] },
+  'GET /api/version': { version: '0.2.0', launcher: true, autoUpdate: true, status: null },
   'GET /api/settings': { machine: { id: 'm', name: 'PC-di-prova' }, jira: null, ai: { provider: 'claude' }, mailboxes: [] },
   'PUT /api/spaces/HCASA/config': (c: Call) => onPut?.(c) ?? config((c.body as { autoMode: boolean }).autoMode),
 });
@@ -92,5 +93,53 @@ describe('lease of the space', () => {
     render(<Settings spaceKey="HCASA" />);
     expect((await screen.findByTestId('lease-state')).textContent).toMatch(text);
     expect(screen.getByRole('button', { name: action })).toBeTruthy();
+  });
+});
+
+describe('updates panel', () => {
+  const view = (patch: Record<string, unknown> = {}) => ({
+    version: '0.2.0', launcher: true, autoUpdate: true,
+    status: { current: '0.2.0', checkedAt: '2026-12-09T10:00:00.000Z', latest: '0.2.0', state: 'idle', error: null, rejected: [], autoUpdate: true },
+    ...patch,
+  });
+  const base = routes(false);
+
+  it('shows the version and "Aggiornata"; the switch and "Controlla ora" call the API', async () => {
+    const { calls } = mockFetch({
+      ...base,
+      'GET /api/version': view(),
+      'PUT /api/settings/auto-update': { autoUpdate: false },
+      'POST /api/version/check': { ok: true },
+    });
+    render(<Settings spaceKey="HCASA" />);
+    expect((await screen.findByTestId('update-state')).textContent).toMatch(/Aggiornata/);
+    expect(document.body.textContent).toMatch(/Versione in uso0\.2\.0/);
+    fireEvent.click(screen.getByRole('switch', { name: 'Aggiornamenti automatici' }));
+    await waitFor(() => expect(calls.find((c) => c.path === '/api/settings/auto-update')?.body).toEqual({ enabled: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Controlla ora' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/api/version/check')).toBe(true));
+  });
+
+  it('explains a new version, a rejected one and an error', async () => {
+    const st = (p: Record<string, unknown>) => view({ status: { ...view().status, ...p } });
+    mockFetch({ ...base, 'GET /api/version': st({ latest: '0.3.0' }) });
+    render(<Settings spaceKey="HCASA" />);
+    expect((await screen.findByTestId('update-state')).textContent).toMatch(/Nuova versione 0\.3\.0 disponibile/);
+    cleanup();
+    mockFetch({ ...base, 'GET /api/version': st({ latest: '0.3.0', rejected: ['0.3.0'] }) });
+    render(<Settings spaceKey="HCASA" />);
+    expect((await screen.findByTestId('update-state')).textContent).toMatch(/non è partita[\s\S]*tornati alla versione precedente/);
+    cleanup();
+    mockFetch({ ...base, 'GET /api/version': st({ state: 'error', error: 'SHA-256 diverso' }) });
+    render(<Settings spaceKey="HCASA" />);
+    expect((await screen.findByTestId('update-state')).textContent).toMatch(/SHA-256 diverso/);
+  });
+
+  it('disables "Controlla ora" with an explanation when not started by the launcher', async () => {
+    mockFetch({ ...base, 'GET /api/version': view({ launcher: false, status: null }) });
+    render(<Settings spaceKey="HCASA" />);
+    const btn = (await screen.findByRole('button', { name: 'Controlla ora' })) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    expect(document.body.textContent).toMatch(/start\.cmd/);
   });
 });

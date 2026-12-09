@@ -53,6 +53,8 @@ export const LocalSettingsSchema = z
     webhooks: z.array(WebhookLocalSchema).optional(),
     /** Spaces whose sending lease was handed over from the UI: never taken back without an explicit take. */
     handedOverSpaces: z.array(z.string()).optional(),
+    /** Automatic updates from GitHub releases; read by the launcher too (plain JSON). */
+    autoUpdate: z.boolean().default(true),
   })
   .strict();
 

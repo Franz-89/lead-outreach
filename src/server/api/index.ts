@@ -10,6 +10,7 @@ import { settingsRoutes } from './settings.js';
 import { setupRoutes } from './setup.js';
 import { spaceRoutes } from './spaces.js';
 import { templateRoutes } from './templates.js';
+import { versionRoutes } from './version.js';
 import { webhookRoutes } from './webhooks.js';
 
 /** Registers every JSON route under `/api`. */
@@ -26,6 +27,7 @@ export async function registerApi(app: FastifyInstance, deps: ApiDeps): Promise<
     healthRoutes,
     settingsRoutes,
     webhookRoutes,
+    versionRoutes,
   ]) {
     await app.register(routes(deps), { prefix: '/api' });
   }

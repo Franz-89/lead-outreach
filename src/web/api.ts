@@ -174,6 +174,21 @@ export interface LocalSettingsView {
   mailboxes: { address: string; displayName: string; smtpHost: string; smtpPort: number; imapHost: string; imapPort: number; firstUseDate: string; credentialsStored: boolean }[];
 }
 
+export interface VersionView {
+  version: string;
+  launcher: boolean;
+  autoUpdate: boolean;
+  status: {
+    current: string;
+    checkedAt: string | null;
+    latest: string | null;
+    state: 'idle' | 'checking' | 'downloading' | 'installing' | 'error';
+    error: string | null;
+    rejected: string[];
+    autoUpdate: boolean;
+  } | null;
+}
+
 export interface McpView {
   token: string;
   url: string;
@@ -246,6 +261,10 @@ export const api = {
 
   settings: () => call<LocalSettingsView>('GET', '/api/settings'),
   setAi: (provider: 'claude' | 'codex') => call<{ ai: { provider: string } }>('PUT', '/api/settings/ai', { provider }),
+
+  version: () => call<VersionView>('GET', '/api/version'),
+  setAutoUpdate: (enabled: boolean) => call<{ autoUpdate: boolean }>('PUT', '/api/settings/auto-update', { enabled }),
+  checkUpdates: () => call<{ ok: true }>('POST', '/api/version/check', {}),
 
   /** The MCP token for the client snippets; the only call that returns it. */
   mcp: () => call<McpView>('GET', '/api/settings/mcp'),
