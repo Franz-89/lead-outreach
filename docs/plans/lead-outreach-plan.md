@@ -775,3 +775,48 @@ Spec §13-bis.
 - [x] **Passo 3:** commit `docs: installation and configuration guide`
 - [ ] **Passo 4:** creare il repository GitHub privato e aprire la PR (Francesco fa il merge)
 - [ ] **Passo 5:** invitare Tommaso come collaboratore (Francesco)
+
+## Fase 10 — Aggiornamento automatico dalle release GitHub
+
+- Obiettivo: Francesco pubblica una release su GitHub (tag `vX.Y.Z`) e ogni PC dove l'app è installata la scarica e la installa da solo, senza perdere dati né interrompere un invio.
+- Decisione: si aggiorna da pacchetti già compilati allegati alla release, non con `git pull` + `npm ci` + build sul PC (eviterebbe Git, compilatori e i problemi di `better-sqlite3` sul PC dell'utente).
+- Decisione: repo pubblico, quindi le release si scaricano senza token.
+- Decisione: i dati restano in `%APPDATA%\lead-outreach` (già fuori dalla cartella dell'app); prima di passare a una nuova versione si copia il database in `backups/`.
+- Struttura dell'installazione: `%LOCALAPPDATA%\LeadOutreach\` con `launcher.mjs`, `start.cmd`, `versions\vX.Y.Z\` (pacchetto completo) e `current.json` (versione attiva e precedente).
+- Il pacchetto dipende dalla versione di Node (modulo nativo `better-sqlite3`): la release contiene un pacchetto per ogni versione principale di Node supportata, e il launcher sceglie quello giusto.
+
+### Task 10.1: Server pronto per il launcher
+
+**File:** `src/server/index.ts`, `src/server/api/*`, `src/web/routes/Settings.tsx`, test
+
+- [ ] **Passo 1:** il server, se avviato dal launcher (canale IPC), si chiude con lo stesso `shutdown()` di Ctrl+C quando riceve il messaggio `shutdown` (attende l'invio in corso)
+- [ ] **Passo 2:** `GET /api/version` restituisce versione in uso e stato dell'aggiornamento (letto dal file di stato scritto dal launcher: ultima verifica, versione disponibile, errore, versione scartata)
+- [ ] **Passo 3:** in Configurazione: versione in uso, stato dell'aggiornamento, interruttore "Aggiornamenti automatici" (predefinito acceso, salvato nelle impostazioni locali) e pulsante "Controlla ora"
+- [ ] **Passo 4:** test → PASSANO; commit
+
+### Task 10.2: Launcher
+
+**File:** `launcher/launcher.mjs` (solo moduli di Node, nessuna dipendenza), `launcher/start.cmd`, `tests/launcher/*`
+
+- [ ] **Passo 1:** avvia la versione attiva come processo figlio con IPC e la riavvia se cade (massimo 3 volte in 10 minuti, poi si ferma con un messaggio chiaro)
+- [ ] **Passo 2:** all'avvio e ogni 6 ore legge l'ultima release da `api.github.com/repos/Franz-89/lead-outreach/releases/latest`; se è più nuova e l'interruttore è acceso, scarica il pacchetto per la propria versione di Node e controlla lo SHA-256
+- [ ] **Passo 3:** estrae il pacchetto in `versions\vX.Y.Z\` (con `tar.exe` di Windows), copia il database in `backups/`, chiude la versione in uso con `shutdown`, avvia la nuova e controlla `GET /api/health` entro 90 secondi
+- [ ] **Passo 4:** se la nuova versione non parte, torna alla precedente e segna la versione come scartata (non la riprova finché non esce una release più nuova)
+- [ ] **Passo 5:** tiene solo le ultime 2 versioni in `versions\`; scrive il file di stato letto dal server
+- [ ] **Passo 6:** test con un finto server di release e pacchetti finti (aggiornamento riuscito, SHA sbagliato, nuova versione che non parte); commit
+
+### Task 10.3: Release su GitHub
+
+**File:** `.github/workflows/release.yml`, `scripts/package-release.mjs`
+
+- [ ] **Passo 1:** al push di un tag `v*`: su `windows-latest`, per ogni Node supportato (22, 24, 26) `npm ci`, test, `npm run build`, `npm prune --omit=dev`, zip con `dist/`, `node_modules/`, `drizzle/`, `package.json`, `launcher/`; nome `lead-outreach-vX.Y.Z-win-x64-abi<N>.zip` più il file `.sha256`
+- [ ] **Passo 2:** crea la release con i pacchetti allegati
+- [ ] **Passo 3:** prova con un tag di prova (`v0.0.0-test`, poi eliminato) e verifica che i pacchetti si scarichino; commit
+
+### Task 10.4: Installazione e documentazione
+
+**File:** `scripts/install.ps1`, `README.md`
+
+- [ ] **Passo 1:** `install.ps1` scarica l'ultima release in `%LOCALAPPDATA%\LeadOutreach\`, crea il collegamento "Lead Outreach" sul desktop e, se richiesto, all'avvio di Windows; non tocca i dati
+- [ ] **Passo 2:** README: installazione con una riga di PowerShell, come pubblicare una release (`npm version minor` + push del tag), come passare da un'installazione con `git clone`
+- [ ] **Passo 3:** prova su una cartella pulita: installazione, avvio, aggiornamento da una versione alla successiva; commit
