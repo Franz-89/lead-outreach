@@ -2,21 +2,22 @@
 # Usage: irm https://raw.githubusercontent.com/Franz-89/lead-outreach/main/scripts/install.ps1 | iex
 #        .\install.ps1 [-Autostart]
 # Data in %APPDATA%\lead-outreach is never touched.
-param([switch]$Autostart)
+param([switch]$Autostart, [string]$InstallDir = '', [switch]$NoShortcut)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $apiUrl = 'https://api.github.com/repos/Franz-89/lead-outreach/releases/latest'
-$root = Join-Path $env:LOCALAPPDATA 'LeadOutreach'
+$root = if ($InstallDir) { $InstallDir } else { Join-Path $env:LOCALAPPDATA 'LeadOutreach' }
 
 function Fail($message) { Write-Host "ERRORE: $message" -ForegroundColor Red; throw $message }
 
 # Node: required, 22 or later
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) { Fail "Node.js non e' installato. Installa Node.js 22 o successivo da https://nodejs.org e riprova." }
-$nodeMajor = [int](& node -p 'process.versions.node.split(".")[0]')
+# `node --version` prints e.g. v22.11.0 (no quoted arguments: PowerShell 5.1 strips inner quotes passed to native commands).
+$nodeMajor = [int](((& node --version) -replace '^v', '') -split '\.')[0]
 if ($nodeMajor -lt 22) { Fail "Node.js $nodeMajor non e' supportato: serve la versione 22 o successiva. Aggiornalo da https://nodejs.org e riprova." }
 
 Write-Host 'Cerco l''ultima versione...'
@@ -82,12 +83,13 @@ function New-Shortcut($path) {
   $link.Description = 'Lead Outreach'
   $link.Save()
 }
-New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Lead Outreach.lnk')
-if ($Autostart) {
+if (-not $NoShortcut) { New-Shortcut (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Lead Outreach.lnk') }
+if ($Autostart -and -not $NoShortcut) {
   New-Shortcut (Join-Path ([Environment]::GetFolderPath('Startup')) 'Lead Outreach.lnk')
   Write-Host 'Avvio automatico con Windows attivato.'
 }
 
 Write-Host "Lead Outreach $version installato in $root." -ForegroundColor Green
-Write-Host 'Avvialo dal collegamento "Lead Outreach" sul desktop, poi apri http://localhost:4780.'
+if ($NoShortcut) { Write-Host "Avvialo con $startCmd, poi apri http://localhost:4780." }
+else { Write-Host 'Avvialo dal collegamento "Lead Outreach" sul desktop, poi apri http://localhost:4780.' }
 Write-Host 'I tuoi dati in %APPDATA%\lead-outreach non sono stati toccati.'

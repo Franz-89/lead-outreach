@@ -817,6 +817,6 @@ Spec §13-bis.
 
 **File:** `scripts/install.ps1`, `README.md`
 
-- [ ] **Passo 1:** `install.ps1` scarica l'ultima release in `%LOCALAPPDATA%\LeadOutreach\`, crea il collegamento "Lead Outreach" sul desktop e, se richiesto, all'avvio di Windows; non tocca i dati
+- [x] **Passo 1:** `install.ps1` scarica l'ultima release in `%LOCALAPPDATA%\LeadOutreach\`, crea il collegamento "Lead Outreach" sul desktop e, se richiesto, all'avvio di Windows; non tocca i dati
 - [x] **Passo 2:** README: installazione con una riga di PowerShell, come pubblicare una release (`npm version minor` + push del tag), come passare da un'installazione con `git clone`
 - [ ] **Passo 3:** prova su una cartella pulita: installazione, avvio, aggiornamento da una versione alla successiva; commit
