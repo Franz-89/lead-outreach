@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { JiraError } from '../jira/client.js';
 import { checkContactFilter } from '../jira/leads.js';
 import { readSpaceConfig, writeSpaceConfig } from '../jira/space-config.js';
-import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
+import { emailStyleSchema, fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams } from './errors.js';
 import { requireConfig } from './leads.js';
+import { renderEmailHtml } from '../mail/compose.js';
 import { sanitizeSignatureHtml, signatureToText } from '../mail/signature.js';
+import { appendOptOut, BUILTIN_OPT_OUT } from '../templates/render.js';
 
 const configPatch = z.strictObject({
   spaceKey: z.string().optional(),
@@ -20,6 +22,7 @@ const configPatch = z.strictObject({
   offer: z.string().optional(),
   contactJql: z.string().max(2000).optional(),
   signatureHtml: z.string().max(10000).optional(),
+  emailStyle: emailStyleSchema.optional(),
   /** Values are checked by `spaceConfigSchema` after merging (hard cap at most 40, windows, ...). */
   limits: z
     .strictObject({
@@ -35,6 +38,14 @@ const configPatch = z.strictObject({
 });
 
 const signaturePreviewBody = z.strictObject({ html: z.string().max(10000) });
+const emailPreviewBody = z.strictObject({ signatureHtml: z.string().max(10000), style: emailStyleSchema });
+
+/** Fixed Italian sample of an email body, shown in the preview of the email look. */
+const PREVIEW_BODY = [
+  'Buongiorno,',
+  'mi chiamo Mario Rossi e le scrivo perché crediamo che la nostra proposta possa interessare alla sua azienda.',
+  'Se le fa piacere, possiamo fissare una breve chiamata nei prossimi giorni.',
+].join('\n\n');
 
 /** Optional target of the hand-over; without it the lease is simply released for any PC to take. */
 const releaseBody = z.strictObject({ toMachineId: z.string().min(1).optional(), toMachineName: z.string().optional() });
@@ -127,6 +138,20 @@ export const spaceRoutes =
       const { html } = parse(signaturePreviewBody, req.body);
       const clean = sanitizeSignatureHtml(html);
       return { html: clean, text: signatureToText(clean) };
+    });
+
+    // Preview of the whole email (sample body, signature, opt-out line) as it will be sent; nothing is written.
+    app.post('/spaces/:key/email/preview', async (req) => {
+      const { key } = parse(spaceKeyParams, req.params);
+      const { signatureHtml, style } = parse(emailPreviewBody, req.body);
+      const cfg = await requireConfig(deps.jira(), key);
+      const clean = sanitizeSignatureHtml(signatureHtml);
+      const sigText = clean !== '' ? signatureToText(clean) : '';
+      const signature = sigText !== '' ? { text: sigText, html: clean } : { text: cfg.company, html: '' };
+      const text = appendOptOut(`${PREVIEW_BODY}
+
+${signature.text}`, BUILTIN_OPT_OUT.it!);
+      return { html: renderEmailHtml(text, { ...(signature.html ? { signature } : {}), style }), text };
     });
 
     app.post('/spaces/:key/lease/take', async (req) => {

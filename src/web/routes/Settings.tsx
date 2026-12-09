@@ -10,7 +10,7 @@ import { Webhooks } from '../components/Webhooks';
 import { useSpaces } from '../components/spaces';
 import { errorText, fmtDateTime, languageName } from '../format';
 import { useAsync } from '../useAsync';
-import type { SpaceConfig } from '../../shared/schemas';
+import { DEFAULT_EMAIL_STYLE, EMAIL_FONTS, type EmailFont, type EmailStyle, type SpaceConfig } from '../../shared/schemas';
 
 type Limits = SpaceConfig['limits'];
 
@@ -369,6 +369,19 @@ function Limits({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig) 
 
 // ------------------------------------------------------------------------------------------ company
 
+const FONT_LABELS: Record<EmailFont, string> = {
+  arial: 'Arial',
+  helvetica: 'Helvetica',
+  verdana: 'Verdana',
+  tahoma: 'Tahoma',
+  trebuchet: 'Trebuchet MS',
+  georgia: 'Georgia (con grazie)',
+  times: 'Times New Roman (con grazie)',
+  segoe: 'Segoe UI',
+  calibri: 'Calibri',
+};
+const SIZES = [12, 13, 14, 15, 16, 17, 18, 19, 20];
+
 function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig) => void }) {
   const [company, setCompany] = useState(cfg.company);
   const [offer, setOffer] = useState(cfg.offer);
@@ -377,33 +390,33 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
   const [signature, setSignature] = useState(cfg.signatureHtml ?? '');
+  const savedStyle = cfg.emailStyle ?? DEFAULT_EMAIL_STYLE;
+  const [style, setStyle] = useState<EmailStyle>(savedStyle);
   const [preview, setPreview] = useState<{ html: string; text: string } | null>(null);
   const [previewError, setPreviewError] = useState(false);
   const dirty =
-    company !== cfg.company || offer !== cfg.offer || language !== cfg.defaultLanguage || signature !== (cfg.signatureHtml ?? '');
+    company !== cfg.company || offer !== cfg.offer || language !== cfg.defaultLanguage || signature !== (cfg.signatureHtml ?? '') ||
+    style.font !== savedStyle.font || style.sizePx !== savedStyle.sizePx || style.color.toLowerCase() !== savedStyle.color.toLowerCase();
+  const colorValid = /^#[0-9a-fA-F]{6}$/.test(style.color);
 
-  // Debounced: the server sanitizes, so what is shown is what will be sent.
+  // Debounced: the server builds the whole email, so what is shown is what will be sent.
   useEffect(() => {
-    if (signature.trim() === '') {
-      setPreview(null);
-      setPreviewError(false);
-      return;
-    }
+    if (!colorValid) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       api
-        .previewSignature(cfg.spaceKey, signature)
+        .previewEmail(cfg.spaceKey, signature, style)
         .then((p) => { if (!cancelled) { setPreview(p); setPreviewError(false); } })
         .catch(() => { if (!cancelled) setPreviewError(true); });
     }, 400);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [signature, cfg.spaceKey]);
+  }, [signature, style, colorValid, cfg.spaceKey]);
 
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      onSaved(await api.saveConfig(cfg.spaceKey, { company, offer, defaultLanguage: language, signatureHtml: signature }));
+      onSaved(await api.saveConfig(cfg.spaceKey, { company, offer, defaultLanguage: language, signatureHtml: signature, emailStyle: { ...style, color: style.color.toLowerCase() } }));
       setSaved(true);
     } catch (err) {
       setError(err);
@@ -436,7 +449,42 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
         <span className="hint">Serve all’IA per scrivere template e risposte.</span>
       </div>
       <div className="stack" role="group" aria-labelledby="signature-title">
-        <h3 id="signature-title">Firma delle email</h3>
+        <h3 id="signature-title">Aspetto delle email</h3>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="email-font">Carattere</label>
+            <select id="email-font" value={style.font} onChange={(e) => { setStyle({ ...style, font: e.target.value as EmailFont }); setSaved(false); }}>
+              {EMAIL_FONTS.map((f) => <option key={f} value={f}>{FONT_LABELS[f]}</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="email-size">Dimensione</label>
+            <select id="email-size" value={style.sizePx} onChange={(e) => { setStyle({ ...style, sizePx: Number(e.target.value) }); setSaved(false); }}>
+              {SIZES.map((n) => <option key={n} value={n}>{n} px</option>)}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="email-color">Colore del testo</label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                type="color"
+                aria-label="Scegli il colore del testo"
+                value={colorValid ? style.color.toLowerCase() : '#222222'}
+                onChange={(e) => { setStyle({ ...style, color: e.target.value }); setSaved(false); }}
+              />
+              <input
+                id="email-color"
+                className="input mono"
+                maxLength={7}
+                spellCheck={false}
+                value={style.color}
+                aria-invalid={!colorValid}
+                onChange={(e) => { setStyle({ ...style, color: e.target.value }); setSaved(false); }}
+              />
+            </div>
+            <span className="hint">{colorValid ? 'Vale per tutto il testo delle email, firma compresa se non ha colori propri.' : 'Esadecimale di sei cifre, per esempio #222222.'}</span>
+          </div>
+        </div>
         <div className="field">
           <label htmlFor="signature-html">Codice HTML della firma</label>
           <textarea
@@ -457,12 +505,12 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
         {previewError && <Notice tone="warn">Anteprima non disponibile.</Notice>}
         {preview && (
           <div className="stack">
-            <span className="label">Anteprima</span>
+            <span className="label">Anteprima dell’email</span>
             <iframe
-              title="Anteprima della firma"
+              title="Anteprima dell’email"
               sandbox=""
-              srcDoc={`<!doctype html><meta charset="utf-8"><body style="margin:8px;font:14px/1.4 Arial,sans-serif;color:#222">${preview.html}`}
-              style={{ width: '100%', height: 180, border: '1px solid var(--line, #ddd)', background: '#fff', borderRadius: 6 }}
+              srcDoc={preview.html}
+              style={{ width: '100%', height: 360, border: '1px solid var(--line, #ddd)', background: '#fff', borderRadius: 6 }}
             />
             <span className="label">Versione in testo semplice</span>
             <pre className="mono" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{preview.text}</pre>
@@ -471,7 +519,7 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
       </div>
       {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
       {saved && <Notice tone="ok" live>Salvato.</Notice>}
-      <div><button className="btn btn-primary" type="submit" disabled={busy || !dirty || company.trim() === '' || !/^[a-z]{2}$/.test(language)}>Salva</button></div>
+      <div><button className="btn btn-primary" type="submit" disabled={busy || !dirty || company.trim() === '' || !/^[a-z]{2}$/.test(language) || !colorValid}>Salva</button></div>
     </form>
   );
 }

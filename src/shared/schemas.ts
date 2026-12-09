@@ -64,6 +64,17 @@ export const limitsSchema = z
     path: ['windows'],
   });
 
+export const EMAIL_FONTS = ['arial', 'helvetica', 'verdana', 'tahoma', 'trebuchet', 'georgia', 'times', 'segoe', 'calibri'] as const;
+export type EmailFont = (typeof EMAIL_FONTS)[number];
+
+export const emailStyleSchema = z.object({
+  font: z.enum(EMAIL_FONTS),
+  sizePx: z.number().int().min(12).max(20),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+});
+export type EmailStyle = z.infer<typeof emailStyleSchema>;
+export const DEFAULT_EMAIL_STYLE: EmailStyle = { font: 'arial', sizePx: 14, color: '#222222' };
+
 export const spaceConfigSchema = z.object({
   spaceKey: z.string().min(1),
   company: z.string().min(1),
@@ -92,6 +103,8 @@ export const spaceConfigSchema = z.object({
   skipRoleAddresses: z.boolean().default(true),
   /** HTML signature of the emails (sanitized on save). Empty: the simple signature, sender name and company. */
   signatureHtml: z.string().max(10000).default(''),
+  /** Look of the HTML part of every email of the space (font, size, colour). */
+  emailStyle: emailStyleSchema.default(() => ({ ...DEFAULT_EMAIL_STYLE })),
   /** Description of the offer and tone, given to the AI. */
   offer: z.string(),
 });

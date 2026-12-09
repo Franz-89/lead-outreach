@@ -1,4 +1,4 @@
-import { templateSchema, type SpaceConfig, type Template, type TemplateKind } from '../shared/schemas';
+import { templateSchema, type EmailStyle, type SpaceConfig, type Template, type TemplateKind } from '../shared/schemas';
 
 /** An error answered by the API (or a network failure, status 0). `code` is the stable machine-readable reason. */
 export class ApiError extends Error {
@@ -223,6 +223,9 @@ export const api = {
   /** Sanitized HTML and plain-text version of a signature, exactly as it will be sent; nothing is written. */
   previewSignature: (key: string, html: string) =>
     call<{ html: string; text: string }>('POST', `/api/spaces/${enc(key)}/signature/preview`, { html }),
+  /** The whole email (sample body, signature, opt-out line) as it will be sent; nothing is written. */
+  previewEmail: (key: string, signatureHtml: string, style: EmailStyle) =>
+    call<{ html: string; text: string }>('POST', `/api/spaces/${enc(key)}/email/preview`, { signatureHtml, style }),
   badges: (key: string) => call<Badges>('GET', `/api/spaces/${enc(key)}/badges`),
 
   conversations: (key: string, filter?: ConversationFilter) =>

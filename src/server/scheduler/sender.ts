@@ -631,6 +631,7 @@ export class SendLoop {
         to: lead.email.trim(),
         subject,
         text,
+        style: cfg.emailStyle,
         ...(htmlSignature ? { signature: htmlSignature } : {}),
         ...(inReplyTo ? { inReplyTo } : {}),
         ...(references ? { references } : {}),

@@ -70,8 +70,8 @@ describe('composeEmail with an HTML signature', () => {
     const { raw } = await composeEmail({ ...base, text, signature });
     const s = decode(raw);
     expect(s).toContain('<div class="signature"><b>Mario</b><br>Acme</div>');
-    expect(s).toContain('<p>Buongiorno</p>');
-    expect(s).toContain('<p>Per non ricevere altre email, rispondi STOP.</p>');
+    expect(s).toContain('<p style="margin:0 0 1em 0;">Buongiorno</p>');
+    expect(s).toContain('<p style="margin:0 0 1em 0;">Per non ricevere altre email, rispondi STOP.</p>');
     expect(s).not.toContain('<p>Mario<br>Acme</p>');
     expect(s).toMatch(/Mario\r?\nAcme/);
   });
@@ -80,6 +80,6 @@ describe('composeEmail with an HTML signature', () => {
     const { raw } = await composeEmail({ ...base, text: 'Solo testo', signature });
     const s = decode(raw);
     expect(s).not.toContain('class="signature"');
-    expect(s).toContain('<p>Solo testo</p>');
+    expect(s).toContain('<p style="margin:0 0 1em 0;">Solo testo</p>');
   });
 });

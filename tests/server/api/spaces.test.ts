@@ -51,6 +51,36 @@ describe('space routes', () => {
     expect((await readSpaceConfig(h.client, 'LO'))?.signatureHtml).toBe('<b>Mario</b>');
   });
 
+  it('PUT validates and stores the email style; old configs get the default', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    expect((await readSpaceConfig(h.client, 'LO'))?.emailStyle).toEqual({ font: 'arial', sizePx: 14, color: '#222222' });
+    const style = { font: 'verdana', sizePx: 16, color: '#336699' };
+    expect((await h.inject('PUT', '/api/spaces/LO/config', { emailStyle: style })).status).toBe(200);
+    expect((await readSpaceConfig(h.client, 'LO'))?.emailStyle).toEqual(style);
+    for (const bad of [{ ...style, color: 'red' }, { ...style, sizePx: 11 }, { ...style, sizePx: 21 }, { ...style, font: 'comic' }]) {
+      expect((await h.inject('PUT', '/api/spaces/LO/config', { emailStyle: bad })).status).toBe(400);
+    }
+  });
+
+  it('the email preview route renders the whole email without writing', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const res = await h.inject('POST', '/api/spaces/LO/email/preview', {
+      signatureHtml: '<b>Mario</b><script>x()</script>',
+      style: { font: 'tahoma', sizePx: 15, color: '#445566' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.json.html).toContain('<!DOCTYPE html>');
+    expect(res.json.html).toContain('font-family:Tahoma, Geneva, sans-serif;font-size:15px');
+    expect(res.json.html).toContain('<div class="signature"><b>Mario</b></div>');
+    expect(res.json.html).not.toContain('<script');
+    expect(res.json.text).toContain('Mario');
+    expect(res.json.text).toContain('disiscrivimi');
+    expect((await h.inject('POST', '/api/spaces/LO/email/preview', { signatureHtml: '', style: { font: 'arial', sizePx: 14, color: 'nope' } })).status).toBe(400);
+    expect((await readSpaceConfig(h.client, 'LO'))?.signatureHtml).toBe('');
+  });
+
   it('PUT merges a partial change, keeps the rest and tells the runtime', async () => {
     const h = await makeHarness();
     h.seedSpace();

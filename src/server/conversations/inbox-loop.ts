@@ -681,6 +681,7 @@ export class InboxLoop {
           to: lead.email,
           subject,
           text: fullDraft,
+          style: cfg.emailStyle,
           ...(signature.html ? { signature: { text: signature.text, html: signature.html } } : {}),
           inReplyTo: key,
           references,
