@@ -21,7 +21,7 @@ afterEach(() => {
 });
 afterAll(() => server.close());
 
-function setup(opts?: { defaultContext?: boolean }) {
+function setup(opts?: { defaultContext?: boolean; pageSize?: number }) {
   const fake = createFakeJira(BASE, opts);
   server.use(...fake.handlers);
   const client = new JiraClient(BASE, 'me@example.com', 'tok');
@@ -181,3 +181,130 @@ describe('space setup', () => {
     });
   });
 });
+
+describe('space setup: screens', () => {
+  const KEYS = ['language', 'nextSendAt', 'outreachStatus', 'source', 'threadIds'];
+
+  function threeScreens(fake: ReturnType<typeof createFakeJira>) {
+    const create = fake.addScreen('LO: Create Screen', [{ name: 'Field Tab' }, { name: 'Second' }]);
+    const edit = fake.addScreen('LO: Edit Screen');
+    const view = fake.addScreen('LO: View Screen');
+    fake.setProjectScreens('LO', { default: edit.id, create: create.id, edit: edit.id, view: view.id });
+    return { create, edit, view };
+  }
+
+  it('plans the screens that lack managed fields, including create and edit', async () => {
+    const { fake, client } = setup();
+    const { create, edit, view } = threeScreens(fake);
+    const plan = await planSpaceSetup(client, 'LO');
+    expect(plan.screens.map((s) => s.id).sort()).toEqual([create.id, edit.id, view.id].map(String).sort());
+    const forCreate = plan.screens.find((s) => s.id === String(create.id))!;
+    expect(forCreate.name).toBe('LO: Create Screen');
+    expect(forCreate.tabId).toBe(String(create.tabs[0]!.id));
+    expect(forCreate.missing.slice().sort()).toEqual(KEYS);
+  });
+
+  it('plan reports only the fields missing from a screen, and none for a field on any tab', async () => {
+    const { fake, client } = setup();
+    const { create, edit, view } = threeScreens(fake);
+    const status = fake.addField('Outreach stato', `${T}:select`);
+    const lang = fake.addField('Outreach lingua', `${T}:textfield`);
+    create.tabs[1]!.fieldIds.push(status.id); // on the second tab: still present
+    edit.tabs[0]!.fieldIds.push(status.id, lang.id);
+    const plan = await planSpaceSetup(client, 'LO');
+    expect(plan.screens.find((s) => s.id === String(create.id))!.missing).not.toContain('outreachStatus');
+    expect(plan.screens.find((s) => s.id === String(edit.id))!.missing.slice().sort()).toEqual(['nextSendAt', 'source', 'threadIds']);
+    expect(plan.screens.find((s) => s.id === String(view.id))!.missing).toHaveLength(5);
+  });
+
+  it('apply adds every managed field, newly created ones included, to the first tab of each screen', async () => {
+    const { fake, client } = setup();
+    const { create, edit, view } = threeScreens(fake);
+    fake.addField('Outreach lingua', `${T}:textfield`);
+    const ids = await applySpaceSetup(client, await planSpaceSetup(client, 'LO'));
+    for (const s of [create, edit, view]) expect(s.tabs[0]!.fieldIds.slice().sort()).toEqual(Object.values(ids).sort());
+    expect(create.tabs[1]!.fieldIds).toEqual([]);
+    expect(fake.screenWrites).toHaveLength(15);
+  });
+
+  it('adds nothing when the fields are already on the screens, and nothing on a second run', async () => {
+    const { fake, client } = setup();
+    const { create, edit, view } = threeScreens(fake);
+    await applySpaceSetup(client, await planSpaceSetup(client, 'LO'));
+    fake.screenWrites.length = 0;
+    const plan = await planSpaceSetup(client, 'LO');
+    expect(plan.screens).toEqual([]);
+    await applySpaceSetup(client, plan);
+    expect(fake.screenWrites).toEqual([]);
+    expect(create.tabs[0]!.fieldIds).toHaveLength(5);
+    expect(edit.tabs[0]!.fieldIds).toHaveLength(5);
+    expect(view.tabs[0]!.fieldIds).toHaveLength(5);
+  });
+
+  it('refuses a team-managed project before any write', async () => {
+    const { fake, client } = setup();
+    fake.setProjectStyle('LO', 'next-gen');
+    await expect(planSpaceSetup(client, 'LO')).rejects.toThrow(/gestito dal team.*gestito dall.azienda/);
+    expect(requests.filter((r) => !r.startsWith('GET '))).toEqual([]);
+  });
+
+  it('apply refuses a space that became team-managed since the plan, before any write', async () => {
+    const { fake, client } = setup();
+    const plan = await planSpaceSetup(client, 'LO');
+    fake.setProjectStyle('LO', 'next-gen');
+    requests.length = 0;
+    await expect(applySpaceSetup(client, plan)).rejects.toThrow(/gestito dal team/);
+    expect(requests.filter((r) => !r.startsWith('GET '))).toEqual([]);
+    expect(fake.fields).toHaveLength(0);
+  });
+
+  it('a 403 on a screen call while planning gives the admin-rights error', async () => {
+    const { fake, client } = setup();
+    const { edit } = threeScreens(fake);
+    fake.forbidScreen(edit.id);
+    await expect(planSpaceSetup(client, 'LO')).rejects.toThrow(/amministrator/i);
+  });
+
+  it('a 403 while applying reports which screens were updated and which were not', async () => {
+    const { fake, client } = setup();
+    const { create, edit, view } = threeScreens(fake);
+    const plan = await planSpaceSetup(client, 'LO');
+    const order = plan.screens.map((s) => s.id);
+    const failing = order[1]!;
+    fake.forbidScreen(Number(failing));
+    const err = await applySpaceSetup(client, plan).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toMatch(/amministrator/i);
+    const nameOf = (id: string) => [create, edit, view].find((s) => String(s.id) === id)!.name;
+    expect(err?.message).toContain(`Schermate aggiornate: ${nameOf(order[0]!)}`);
+    expect(err?.message).toContain(nameOf(failing));
+  });
+
+  it('follows pagination of mappings, screen schemes and screens', async () => {
+    const { fake, client } = setup({ pageSize: 1 });
+    const a = fake.addScreen('LO: A');
+    const b = fake.addScreen('LO: B');
+    const c = fake.addScreen('LO: C');
+    fake.setProjectScreens('LO', [
+      { default: a.id, create: a.id, edit: a.id, view: a.id },
+      { default: b.id, create: b.id, edit: b.id, view: b.id },
+      { default: c.id, create: c.id, edit: c.id, view: c.id },
+    ]);
+    const plan = await planSpaceSetup(client, 'LO');
+    expect(plan.screens.map((s) => s.name).sort()).toEqual(['LO: A', 'LO: B', 'LO: C']);
+    await applySpaceSetup(client, plan);
+    for (const s of [a, b, c]) expect(s.tabs[0]!.fieldIds).toHaveLength(5);
+  });
+
+  it('a screen without tabs is skipped and reported as a manual step', async () => {
+    const { fake, client } = setup();
+    const empty = fake.addScreen('LO: Empty', []);
+    fake.setProjectScreens('LO', { default: empty.id });
+    const plan = await planSpaceSetup(client, 'LO');
+    expect(plan.screens).toEqual([]);
+    expect(plan.manualSteps.some((s) => s.includes('LO: Empty'))).toBe(true);
+  });
+});
+

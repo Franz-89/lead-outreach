@@ -5,6 +5,8 @@ import type {
   JiraFieldDefinition,
   JiraFieldOption,
   JiraIssue,
+  JiraScreenScheme,
+  JiraScreenTab,
   JiraSpace,
   JiraUser,
 } from './types.js';
@@ -294,11 +296,62 @@ export class JiraClient {
   }
 
   async getSpace(key: string): Promise<JiraSpace> {
-    const p = await this.json<{ key: string; name: string; id: string }>(
+    const p = await this.json<{ key: string; name: string; id: string; style?: string; simplified?: boolean }>(
       'GET',
       `/rest/api/3/project/${encodeURIComponent(key)}`,
     );
-    return { key: p.key, name: p.name, id: p.id };
+    return { key: p.key, name: p.name, id: p.id, style: p.style, simplified: p.simplified };
+  }
+
+  /** Id of the issue type screen scheme a company-managed project uses (null when none is reported). */
+  async getIssueTypeScreenSchemeId(projectId: string): Promise<string | null> {
+    const items = await this.paginate<{ issueTypeScreenScheme: { id: string }; projectIds: string[] }>(
+      `/rest/api/3/issuetypescreenscheme/project?projectId=${encodeURIComponent(projectId)}`,
+    );
+    const mine = items.find((i) => i.projectIds.includes(projectId));
+    return mine ? String(mine.issueTypeScreenScheme.id) : null;
+  }
+
+  /** Issue type to screen scheme mappings of an issue type screen scheme. */
+  getIssueTypeScreenSchemeMappings(id: string): Promise<{ issueTypeId: string; screenSchemeId: string }[]> {
+    return this.paginate(`/rest/api/3/issuetypescreenscheme/mapping?issueTypeScreenSchemeId=${encodeURIComponent(id)}`);
+  }
+
+  async getScreenSchemes(ids: string[]): Promise<JiraScreenScheme[]> {
+    if (ids.length === 0) return [];
+    const schemes = await this.paginate<{ id: number | string; name: string; screens?: JiraScreenScheme['screens'] }>(
+      `/rest/api/3/screenscheme?${ids.map((i) => `id=${encodeURIComponent(i)}`).join('&')}`,
+    );
+    return schemes.map((s) => ({ id: String(s.id), name: s.name, screens: s.screens ?? {} }));
+  }
+
+  async getScreens(ids: string[]): Promise<{ id: string; name: string }[]> {
+    if (ids.length === 0) return [];
+    const screens = await this.paginate<{ id: number | string; name: string }>(
+      `/rest/api/3/screens?${ids.map((i) => `id=${encodeURIComponent(i)}`).join('&')}`,
+    );
+    return screens.map((s) => ({ id: String(s.id), name: s.name }));
+  }
+
+  /** Tabs of a screen (not paginated by Jira). */
+  getScreenTabs(screenId: string): Promise<JiraScreenTab[]> {
+    return this.json('GET', `/rest/api/3/screens/${encodeURIComponent(screenId)}/tabs`);
+  }
+
+  /** Fields on one screen tab (not paginated by Jira). */
+  getScreenTabFields(screenId: string, tabId: string): Promise<{ id: string; name: string }[]> {
+    return this.json(
+      'GET',
+      `/rest/api/3/screens/${encodeURIComponent(screenId)}/tabs/${encodeURIComponent(tabId)}/fields`,
+    );
+  }
+
+  async addScreenTabField(screenId: string, tabId: string, fieldId: string): Promise<void> {
+    await this.request(
+      'POST',
+      `/rest/api/3/screens/${encodeURIComponent(screenId)}/tabs/${encodeURIComponent(tabId)}/fields`,
+      { body: { fieldId } },
+    );
   }
 
   async enableFieldOptions(fieldId: string, contextId: string, options: JiraFieldOption[]): Promise<void> {

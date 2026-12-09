@@ -51,6 +51,26 @@ describe('setup routes', () => {
     expect(h.runtime.calls).toContain('reload');
   });
 
+  it('apply puts the managed fields on the project screens', async () => {
+    const h = await makeHarness();
+    const res = await h.inject('POST', '/api/setup/spaces/LO/apply', applyBody({ confirm: true }));
+    expect(res.status).toBe(200);
+    expect(h.fake.screens.length).toBeGreaterThan(0);
+    for (const screen of h.fake.screens) expect(screen.tabs[0]!.fieldIds).toHaveLength(5);
+  });
+
+  it('a team-managed space is refused with an Italian message and nothing is created', async () => {
+    const h = await makeHarness();
+    h.fake.setProjectStyle('LO', 'next-gen');
+    const plan = await h.inject('GET', '/api/setup/spaces/LO/plan');
+    expect(plan.status).toBe(422);
+    expect(plan.json.message).toMatch(/gestito dal team/);
+    const res = await h.inject('POST', '/api/setup/spaces/LO/apply', applyBody({ confirm: true }));
+    expect(res.status).toBe(422);
+    expect(h.fake.fields).toHaveLength(0);
+    expect(h.fake.issues).toHaveLength(0);
+  });
+
   it('applying again keeps the limits and the automatic mode of the space', async () => {
     const h = await makeHarness();
     await h.inject('POST', '/api/setup/spaces/LO/apply', applyBody({ confirm: true }));

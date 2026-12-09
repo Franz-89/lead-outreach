@@ -185,6 +185,7 @@ export interface SetupPlan {
   create: { key: string; name: string; type: string }[];
   reuse: { key: string; name: string; id: string }[];
   conflicts: { key: string; name: string; id: string; existingType: string }[];
+  screens: { id: string; name: string; missing: string[] }[];
   manualSteps: string[];
 }
 

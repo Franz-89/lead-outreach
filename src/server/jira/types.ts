@@ -11,6 +11,21 @@ export interface JiraSpace {
   key: string;
   name: string;
   id: string;
+  /** Only set by getSpace: 'classic' is company-managed, 'next-gen' is team-managed. */
+  style?: string;
+  simplified?: boolean;
+}
+
+/** Screen ids of a screen scheme, per operation (any of them may be missing). */
+export interface JiraScreenScheme {
+  id: string;
+  name: string;
+  screens: { default?: number; create?: number; edit?: number; view?: number };
+}
+
+export interface JiraScreenTab {
+  id: number;
+  name: string;
 }
 
 export interface JiraUser {

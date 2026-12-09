@@ -395,6 +395,8 @@ function PlanOf({ spaceKey }: { spaceKey: string }) {
               <dd>{p.create.length === 0 ? 'Nessun campo: ci sono già tutti' : p.create.map((f) => f.name).join(', ')}</dd>
               <dt>Già presenti</dt>
               <dd>{p.reuse.length === 0 ? 'Nessuno' : p.reuse.map((f) => f.name).join(', ')}</dd>
+              <dt>Schermate</dt>
+              <dd>{p.screens.length === 0 ? 'Tutte le schermate hanno già i campi' : `Aggiunge i campi alle schermate: ${p.screens.map((s) => s.name).join(', ')}`}</dd>
             </dl>
             {p.conflicts.length > 0 && (
               <Notice tone="bad" title="Campi in conflitto">

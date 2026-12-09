@@ -69,8 +69,8 @@ Alla prima apertura parte la procedura guidata (**Configurazione**), in sei pass
 1. **Jira**: indirizzo del sito, email, token API; pulsante di test della connessione.
 2. **IA**: scegli Claude Code o Codex e verifica che il comando risponda.
 3. **Caselle IONOS**: indirizzo, nome del mittente, password, data di inizio uso (serve al piano di riscaldamento). I server sono precompilati (`smtp.ionos.it`, `imap.ionos.it`).
-4. **Spazi**: scegli gli spazi Jira da usare e per ciascuno azienda, casella mittente e lingua predefinita.
-5. **Preparazione**: l'app mostra i campi personalizzati e l'issue di configurazione che le servono; li crea solo all'ultimo passo, dopo la tua conferma. Se un campo esiste già, lo usa.
+4. **Spazi**: scegli gli spazi Jira da usare e per ciascuno azienda, casella mittente e lingua predefinita. Ogni spazio deve essere un progetto **gestito dall'azienda** (company-managed): i progetti gestiti dal team non sono supportati e la preparazione li rifiuta con un messaggio chiaro.
+5. **Preparazione**: l'app mostra i campi personalizzati e l'issue di configurazione che le servono, e le schermate del progetto a cui aggiungerà i campi; crea e aggiunge tutto solo all'ultimo passo, dopo la tua conferma. Se un campo esiste già, lo usa; se è già su una schermata, non lo tocca. Aggiungere i campi alle schermate richiede i **permessi di amministratore Jira**: senza, Jira rifiuta la modifica e l'app te lo dice, indicando quali schermate sono state aggiornate.
 6. **Mappatura dei campi**: quale campo dell'issue contiene email, nome, cognome, azienda, lingua e provenienza del lead.
 
 Prima di inviare qualunque cosa:
@@ -96,7 +96,9 @@ Per provare tutto il giro vero (Jira, invio, risposta, bozza) **scrivendo solo a
 
 **Cosa ti serve**
 
-- Uno **spazio Jira di prova** (per esempio con chiave `TEST`), separato da Hermes Casa, Hermes HR e Stilonit.
+- Uno **spazio Jira di prova** (per esempio con chiave `TEST`), separato da Hermes Casa, Hermes HR e Stilonit. Deve essere un progetto **gestito dall'azienda** (company-managed), non gestito dal team.
+- Un account Jira con i **permessi di amministratore**: il passo di preparazione aggiunge i campi dell'app alle schermate del progetto.
+- Il campo che contiene l'email del lead (per esempio **Email lead**), se lo crei tu, va **associato alle schermate del progetto** al momento della creazione: la procedura guidata di creazione dei campi personalizzati di Jira lo propone. Senza, Jira può rifiutare di scriverlo con l'errore «It is not on the appropriate screen».
 - Una **casella IONOS** con SPF, DKIM e DMARC già configurati (`docs/setup-ionos.md`). Se il controllo DNS non passa, la casella resta bloccata e non parte nulla: è voluto.
 - Due o tre **indirizzi tuoi** (per esempio un Gmail e un Outlook) che faranno da lead.
 - Claude Code installato e autenticato (`claude` deve rispondere in PowerShell).

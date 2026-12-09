@@ -48,6 +48,11 @@ export function createMockJira(): MockJira {
   let nextOptionId = 50000;
   let commentClock = Date.now() - 60 * 24 * 3600 * 1000;
 
+  // Every project has one company-managed default screen (screen id = 100 + project index) with one tab.
+  const screenFields = new Map<string, string[]>();
+  const screenIdOf = (projectId: string) => String(100 + Number(projectId));
+  const projectOfScreen = (screenId: string) => projects.find((p) => screenIdOf(p.id) === screenId);
+
   const find = (key: string) => issues.find((i) => i.key === key);
   const findField = (id: string) => fields.find((f) => f.id === id);
 
@@ -84,7 +89,44 @@ export function createMockJira(): MockJira {
     }
     if (method === 'GET' && (m = /^\/project\/([^/]+)$/.exec(path))) {
       const p = projects.find((x) => x.key === decodeURIComponent(m![1]!));
-      return p ? json(p) : empty(404);
+      return p ? json({ ...p, style: 'classic', simplified: false }) : empty(404);
+    }
+
+    if (method === 'GET' && path === '/issuetypescreenscheme/project') {
+      const wanted = url.searchParams.getAll('projectId');
+      return json({ values: wanted.map((id) => ({ issueTypeScreenScheme: { id }, projectIds: [id] })), isLast: true });
+    }
+    if (method === 'GET' && path === '/issuetypescreenscheme/mapping') {
+      const wanted = url.searchParams.getAll('issueTypeScreenSchemeId');
+      return json({ values: wanted.map((id) => ({ issueTypeId: 'default', issueTypeScreenSchemeId: id, screenSchemeId: id })), isLast: true });
+    }
+    if (method === 'GET' && path === '/screenscheme') {
+      const values = url.searchParams.getAll('id').map((id) => {
+        const screen = Number(screenIdOf(id));
+        return { id: Number(id), name: `Schema ${id}`, screens: { default: screen, create: screen, edit: screen, view: screen } };
+      });
+      return json({ values, isLast: true });
+    }
+    if (method === 'GET' && path === '/screens') {
+      const values = url.searchParams.getAll('id').flatMap((id) => {
+        const p = projectOfScreen(id);
+        return p ? [{ id: Number(id), name: `${p.key}: Schermata predefinita` }] : [];
+      });
+      return json({ values, isLast: true });
+    }
+    if ((m = /^\/screens\/([^/]+)\/tabs$/.exec(path)) && method === 'GET') {
+      return projectOfScreen(m[1]!) ? json([{ id: 1, name: 'Campi' }]) : empty(404);
+    }
+    if ((m = /^\/screens\/([^/]+)\/tabs\/1\/fields$/.exec(path))) {
+      if (!projectOfScreen(m[1]!)) return empty(404);
+      const onScreen = screenFields.get(m[1]!) ?? [];
+      if (method === 'GET') return json(onScreen.map((id) => ({ id, name: findField(id)?.name ?? id })));
+      if (method === 'POST') {
+        const { fieldId } = body as { fieldId: string };
+        if (onScreen.includes(fieldId)) return empty(400);
+        screenFields.set(m[1]!, [...onScreen, fieldId]);
+        return json({ id: fieldId, name: findField(fieldId)?.name ?? fieldId });
+      }
     }
 
     if (method === 'POST' && path === '/search/jql') {

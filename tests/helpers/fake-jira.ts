@@ -39,6 +39,33 @@ export interface FakeField {
 export interface FakeJiraOptions {
   /** When false, new select fields get no default context (Jira normally creates a global one). */
   defaultContext?: boolean;
+  /** Caps the page size of the paginated screen endpoints, to exercise pagination. */
+  pageSize?: number;
+}
+
+export interface FakeScreenTab {
+  id: number;
+  name: string;
+  fieldIds: string[];
+}
+
+export interface FakeScreen {
+  id: number;
+  name: string;
+  tabs: FakeScreenTab[];
+}
+
+export interface FakeScreenScheme {
+  id: number;
+  name: string;
+  screens: { default?: number; create?: number; edit?: number; view?: number };
+}
+
+export interface FakeIssueTypeScreenScheme {
+  id: number;
+  name: string;
+  projectIds: string[];
+  mappings: { issueTypeId: string; screenSchemeId: number }[];
 }
 
 export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {}) {
@@ -96,6 +123,57 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
     return projects.get(key)!;
   };
   const findField = (id: string) => fields.find((f) => f.id === id);
+
+  // Screens (company-managed projects). A project gets one default screen on first use unless configured.
+  const screens: FakeScreen[] = [];
+  const screenSchemes: FakeScreenScheme[] = [];
+  const issueTypeScreenSchemes: FakeIssueTypeScreenScheme[] = [];
+  const projectStyles = new Map<string, 'classic' | 'next-gen'>();
+  const forbiddenScreens = new Set<number>();
+  /** Every field added to a screen tab, as `screenId/tabId/fieldId`. */
+  const screenWrites: string[] = [];
+  let nextScreenId = 100;
+  let nextSchemeId = 200;
+  let nextTabId = 300;
+
+  function addScreen(name: string, tabs: { name?: string; fieldIds?: string[] }[] = [{}]): FakeScreen {
+    const screen: FakeScreen = {
+      id: nextScreenId++,
+      name,
+      tabs: tabs.map((t) => ({ id: nextTabId++, name: t.name ?? 'Field Tab', fieldIds: t.fieldIds ?? [] })),
+    };
+    screens.push(screen);
+    return screen;
+  }
+
+  /** Links the project to one issue type screen scheme with one screen scheme (and issue type) per entry. */
+  function setProjectScreens(key: string, slots: FakeScreenScheme['screens'] | FakeScreenScheme['screens'][]): void {
+    const list = Array.isArray(slots) ? slots : [slots];
+    const mappings = list.map((screensOf, i) => {
+      const scheme: FakeScreenScheme = { id: nextSchemeId++, name: `${key} screen scheme ${i + 1}`, screens: screensOf };
+      screenSchemes.push(scheme);
+      return { issueTypeId: i === 0 ? 'default' : `type-${i}`, screenSchemeId: scheme.id };
+    });
+    const pid = projectId(key);
+    for (const itss of issueTypeScreenSchemes) itss.projectIds = itss.projectIds.filter((p) => p !== pid);
+    issueTypeScreenSchemes.push({ id: nextSchemeId++, name: `${key} issue type screen scheme`, projectIds: [pid], mappings });
+  }
+
+  function ensureProjectScreens(key: string): void {
+    const pid = projectId(key);
+    if (issueTypeScreenSchemes.some((i) => i.projectIds.includes(pid))) return;
+    const screen = addScreen(`${key}: Default Screen`);
+    setProjectScreens(key, { default: screen.id, create: screen.id, edit: screen.id, view: screen.id });
+  }
+
+  const page = <T,>(items: T[], url: URL) => {
+    const startAt = Number(url.searchParams.get('startAt') ?? 0);
+    const asked = Number(url.searchParams.get('maxResults') ?? 50);
+    const maxResults = Math.min(asked, fakeOptions.pageSize ?? asked);
+    const values = items.slice(startAt, startAt + maxResults);
+    return { startAt, maxResults, total: items.length, isLast: startAt + values.length >= items.length, values };
+  };
+  const findScreen = (id: string) => screens.find((s) => s.id === Number(id));
   const find = (key: string) => issues.find((i) => i.key === key);
   const base = `${baseUrl}/rest/api/3`;
 
@@ -210,9 +288,65 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
         isLast: true,
       });
     }),
-    http.get(`${base}/project/:key`, ({ params }) =>
-      HttpResponse.json({ key: String(params.key), name: String(params.key), id: projectId(String(params.key)) }),
-    ),
+    http.get(`${base}/project/:key`, ({ params }) => {
+      const key = String(params.key);
+      const style = projectStyles.get(key) ?? 'classic';
+      return HttpResponse.json({ key, name: key, id: projectId(key), style, simplified: style === 'next-gen' });
+    }),
+    http.get(`${base}/issuetypescreenscheme/project`, ({ request }) => {
+      const url = new URL(request.url);
+      const wanted = url.searchParams.getAll('projectId');
+      for (const k of projects.keys()) if (wanted.includes(projectId(k))) ensureProjectScreens(k);
+      const items = issueTypeScreenSchemes
+        .map((i) => ({ issueTypeScreenScheme: { id: String(i.id), name: i.name }, projectIds: i.projectIds.filter((p) => wanted.includes(p)) }))
+        .filter((i) => i.projectIds.length > 0);
+      return HttpResponse.json(page(items, url));
+    }),
+    http.get(`${base}/issuetypescreenscheme/mapping`, ({ request }) => {
+      const url = new URL(request.url);
+      const wanted = url.searchParams.getAll('issueTypeScreenSchemeId');
+      const items = issueTypeScreenSchemes
+        .filter((i) => wanted.includes(String(i.id)))
+        .flatMap((i) => i.mappings.map((m) => ({ issueTypeId: m.issueTypeId, issueTypeScreenSchemeId: String(i.id), screenSchemeId: String(m.screenSchemeId) })));
+      return HttpResponse.json(page(items, url));
+    }),
+    http.get(`${base}/screenscheme`, ({ request }) => {
+      const url = new URL(request.url);
+      const wanted = url.searchParams.getAll('id');
+      const items = screenSchemes.filter((s) => wanted.includes(String(s.id))).map((s) => ({ id: s.id, name: s.name, screens: s.screens }));
+      return HttpResponse.json(page(items, url));
+    }),
+    http.get(`${base}/screens`, ({ request }) => {
+      const url = new URL(request.url);
+      const wanted = url.searchParams.getAll('id');
+      const items = screens.filter((s) => wanted.includes(String(s.id))).map((s) => ({ id: s.id, name: s.name }));
+      return HttpResponse.json(page(items, url));
+    }),
+    http.get(`${base}/screens/:id/tabs`, ({ params }) => {
+      const screen = findScreen(String(params.id));
+      if (!screen) return new HttpResponse(null, { status: 404 });
+      if (forbiddenScreens.has(screen.id)) return new HttpResponse(null, { status: 403 });
+      return HttpResponse.json(screen.tabs.map((t) => ({ id: t.id, name: t.name })));
+    }),
+    http.get(`${base}/screens/:id/tabs/:tab/fields`, ({ params }) => {
+      const screen = findScreen(String(params.id));
+      const tab = screen?.tabs.find((t) => t.id === Number(params.tab));
+      if (!screen || !tab) return new HttpResponse(null, { status: 404 });
+      if (forbiddenScreens.has(screen.id)) return new HttpResponse(null, { status: 403 });
+      return HttpResponse.json(tab.fieldIds.map((id) => ({ id, name: findField(id)?.name ?? id })));
+    }),
+    http.post(`${base}/screens/:id/tabs/:tab/fields`, async ({ params, request }) => {
+      const screen = findScreen(String(params.id));
+      const tab = screen?.tabs.find((t) => t.id === Number(params.tab));
+      if (!screen || !tab) return new HttpResponse(null, { status: 404 });
+      if (forbiddenScreens.has(screen.id)) return new HttpResponse(null, { status: 403 });
+      const { fieldId } = (await request.json()) as { fieldId: string };
+      // Jira answers 400 when the field is already on the screen.
+      if (screen.tabs.some((t) => t.fieldIds.includes(fieldId))) return new HttpResponse(null, { status: 400 });
+      tab.fieldIds.push(fieldId);
+      screenWrites.push(`${screen.id}/${tab.id}/${fieldId}`);
+      return HttpResponse.json({ id: fieldId, name: findField(fieldId)?.name ?? fieldId });
+    }),
     http.get(`${base}/field/:id/context/projectmapping`, ({ params, request }) => {
       const field = findField(String(params.id));
       if (!field) return new HttpResponse(null, { status: 404 });
@@ -265,5 +399,23 @@ export function createFakeJira(baseUrl: string, fakeOptions: FakeJiraOptions = {
     }),
   ];
 
-  return { handlers, issues, addIssue, find, propertyLog, searchLog, fields, addField, projectId };
+  return {
+    handlers,
+    issues,
+    addIssue,
+    find,
+    propertyLog,
+    searchLog,
+    fields,
+    addField,
+    projectId,
+    screens,
+    addScreen,
+    setProjectScreens,
+    screenWrites,
+    /** Makes the project team-managed. */
+    setProjectStyle: (key: string, style: 'classic' | 'next-gen') => projectStyles.set(key, style),
+    /** Screen calls on this screen answer 403, as for a user who is not a Jira admin. */
+    forbidScreen: (id: number) => forbiddenScreens.add(id),
+  };
 }

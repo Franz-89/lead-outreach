@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z, ZodError, type ZodType } from 'zod';
 import { JiraAuthError, JiraError } from '../jira/client.js';
+import { SetupError } from '../jira/setup.js';
 import { SPACE_KEY_RE } from '../../shared/schemas.js';
 import { HttpError } from './deps.js';
 
@@ -34,6 +35,7 @@ export function installErrorHandler(app: FastifyInstance): void {
       });
     }
     if (err instanceof HttpError) return reply.code(err.status).send({ error: err.code, message: err.message });
+    if (err instanceof SetupError) return reply.code(422).send({ error: 'setup', message: err.message });
     if (err instanceof JiraAuthError) return reply.code(502).send({ error: 'jira-auth', message: err.message });
     if (err instanceof JiraError && err.status === 404) return reply.code(404).send({ error: 'jira-not-found', message: err.message });
     if (err instanceof JiraError) return reply.code(502).send({ error: 'jira', message: err.message });
