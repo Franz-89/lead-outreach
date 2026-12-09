@@ -64,6 +64,39 @@ describe('template routes', () => {
     expect(h.fake.issues[0]!.properties.size).toBe(1); // only the config
   });
 
+  it('PUT marks and unmarks emptied kinds and GET exposes them without touching untouched empty kinds', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const first = template({ kind: 'first' });
+    const follow1 = template({ kind: 'followup1' });
+    // Initial save: followup2 never had templates so it is NOT marked emptied; property is not written.
+    await h.inject('PUT', '/api/spaces/LO/templates', { language: 'it', templates: [first, follow1] });
+    expect((await h.inject('GET', '/api/spaces/LO/templates')).json.emptied).toEqual([]);
+    expect(h.fake.issues[0]!.properties.has('lead-outreach.templates.it.emptied')).toBe(false);
+
+    // Deleting the last template of followup1 and disabling the last template of first marks both as emptied.
+    await h.inject('PUT', '/api/spaces/LO/templates', {
+      language: 'it',
+      templates: [{ ...first, disabled: true }],
+    });
+    expect((await h.inject('GET', '/api/spaces/LO/templates')).json.emptied).toEqual(['first', 'followup1']);
+
+    // Saving again without changing emptied kinds still preserves followup1 even though its previous count is now 0.
+    await h.inject('PUT', '/api/spaces/LO/templates', {
+      language: 'it',
+      templates: [{ ...first, subject: 'Oggetto aggiornato', disabled: true }],
+    });
+    expect((await h.inject('GET', '/api/spaces/LO/templates')).json.emptied).toEqual(['first', 'followup1']);
+
+    // Re-enabling first unmarks first while keeping followup1 emptied.
+    await h.inject('PUT', '/api/spaces/LO/templates', { language: 'it', templates: [first] });
+    expect((await h.inject('GET', '/api/spaces/LO/templates')).json.emptied).toEqual(['followup1']);
+
+    // Adding a template for followup1 clears the emptied set.
+    await h.inject('PUT', '/api/spaces/LO/templates', { language: 'it', templates: [first, follow1] });
+    expect((await h.inject('GET', '/api/spaces/LO/templates')).json.emptied).toEqual([]);
+  });
+
   it('PUT on a space that was never prepared is 404 and creates no config issue', async () => {
     const h = await makeHarness();
     expect((await h.inject('PUT', '/api/spaces/LO/templates', { language: 'it', templates: [] })).status).toBe(404);

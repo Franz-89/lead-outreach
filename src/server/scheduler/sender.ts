@@ -13,6 +13,7 @@ import { readExclusions as readExclusionsDefault, type Exclusion } from '../jira
 import { emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { composeEmail } from '../mail/compose.js';
+import { resolveSignature } from '../mail/signature.js';
 import type { ImapMailbox } from '../mail/imap.js';
 import type { SmtpSender } from '../mail/smtp.js';
 import { resolveLanguage } from '../templates/language.js';
@@ -146,7 +147,7 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 const defaultSender = (cfg: SpaceConfig, mailbox: MailboxLocal): Sender => ({
   name: mailbox.displayName,
   company: cfg.company,
-  signature: `${mailbox.displayName}\n${cfg.company}`,
+  signature: resolveSignature(cfg, mailbox.displayName).text,
 });
 
 /** Start of the next business-day window after today (used to postpone to "tomorrow"). */
@@ -622,12 +623,15 @@ export class SendLoop {
     let raw: Buffer;
     let messageId: string;
     let password: string;
+    const resolvedSignature = resolveSignature(cfg, mb.settings.displayName);
+    const htmlSignature = resolvedSignature.html ? { text: resolvedSignature.text, html: resolvedSignature.html } : undefined;
     try {
       ({ raw, messageId } = await composeEmail({
         from: { address: mb.settings.address, name: mb.settings.displayName },
         to: lead.email.trim(),
         subject,
         text,
+        ...(htmlSignature ? { signature: htmlSignature } : {}),
         ...(inReplyTo ? { inReplyTo } : {}),
         ...(references ? { references } : {}),
         unsubscribeSubject: UNSUBSCRIBE_SUBJECT,

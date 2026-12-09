@@ -372,13 +372,34 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
-  const dirty = company !== cfg.company || offer !== cfg.offer || language !== cfg.defaultLanguage;
+  const [signature, setSignature] = useState(cfg.signatureHtml ?? '');
+  const [preview, setPreview] = useState<{ html: string; text: string } | null>(null);
+  const [previewError, setPreviewError] = useState(false);
+  const dirty =
+    company !== cfg.company || offer !== cfg.offer || language !== cfg.defaultLanguage || signature !== (cfg.signatureHtml ?? '');
+
+  // Debounced: the server sanitizes, so what is shown is what will be sent.
+  useEffect(() => {
+    if (signature.trim() === '') {
+      setPreview(null);
+      setPreviewError(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      api
+        .previewSignature(cfg.spaceKey, signature)
+        .then((p) => { if (!cancelled) { setPreview(p); setPreviewError(false); } })
+        .catch(() => { if (!cancelled) setPreviewError(true); });
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [signature, cfg.spaceKey]);
 
   async function save() {
     setBusy(true);
     setError(null);
     try {
-      onSaved(await api.saveConfig(cfg.spaceKey, { company, offer, defaultLanguage: language }));
+      onSaved(await api.saveConfig(cfg.spaceKey, { company, offer, defaultLanguage: language, signatureHtml: signature }));
       setSaved(true);
     } catch (err) {
       setError(err);
@@ -409,6 +430,40 @@ function Company({ cfg, onSaved }: { cfg: SpaceConfig; onSaved: (c: SpaceConfig)
         <label htmlFor="offer">Descrizione dell’offerta e del tono</label>
         <textarea id="offer" value={offer} onChange={(e) => { setOffer(e.target.value); setSaved(false); }} />
         <span className="hint">Serve all’IA per scrivere template e risposte.</span>
+      </div>
+      <div className="stack" role="group" aria-labelledby="signature-title">
+        <h3 id="signature-title">Firma delle email</h3>
+        <div className="field">
+          <label htmlFor="signature-html">Codice HTML della firma</label>
+          <textarea
+            id="signature-html"
+            className="mono"
+            rows={8}
+            spellCheck={false}
+            value={signature}
+            maxLength={10000}
+            onChange={(e) => { setSignature(e.target.value); setSaved(false); }}
+          />
+          <span className="hint">
+            Lascia vuoto per usare la firma semplice (nome del mittente e azienda). Le immagini devono essere online a un
+            indirizzo https: quelle incorporate sono bloccate da molti programmi di posta. Sono ammessi grassetto, link,
+            colori, tabelle e immagini; script e moduli vengono rimossi.
+          </span>
+        </div>
+        {previewError && <Notice tone="warn">Anteprima non disponibile.</Notice>}
+        {preview && (
+          <div className="stack">
+            <span className="label">Anteprima</span>
+            <iframe
+              title="Anteprima della firma"
+              sandbox=""
+              srcDoc={`<!doctype html><meta charset="utf-8"><body style="margin:8px;font:14px/1.4 Arial,sans-serif;color:#222">${preview.html}`}
+              style={{ width: '100%', height: 180, border: '1px solid var(--line, #ddd)', background: '#fff', borderRadius: 6 }}
+            />
+            <span className="label">Versione in testo semplice</span>
+            <pre className="mono" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{preview.text}</pre>
+          </div>
+        )}
       </div>
       {error != null && <Notice tone="bad">{errorText(error)}</Notice>}
       {saved && <Notice tone="ok" live>Salvato.</Notice>}

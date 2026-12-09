@@ -204,8 +204,9 @@ const isTranslationOf = (spaceKey: string, toLang: string) => (params: unknown) 
 
 /**
  * Starts the translation jobs needed to make `lang` usable in a space: templates of every missing
- * kind (source: the space default language if it has templates of that kind, else the language with
- * the most) and the safety keywords. Idempotent: nothing is queued twice.
+ * kind that the user did not intentionally empty (source: the space default language if it has
+ * templates of that kind, else the language with the most) and the safety keywords. Idempotent:
+ * nothing is queued twice.
  */
 export async function ensureLanguage(deps: LanguageDeps, spaceKey: string, lang: string): Promise<void> {
   const retry = deps.retryAfterMs ?? DEFAULT_RETRY_MS;
@@ -213,8 +214,10 @@ export async function ensureLanguage(deps: LanguageDeps, spaceKey: string, lang:
   const cfg = await readSpaceConfig(deps.client, spaceKey);
   const defaultLang = cfg?.defaultLanguage;
 
+  const emptied = new Set(await deps.store.emptiedByUser(spaceKey, lang));
   const missing: TemplateKind[] = [];
   for (const kind of TEMPLATE_KINDS) {
+    if (emptied.has(kind)) continue;
     const own = (await deps.store.list(spaceKey, lang, kind)).filter((t) => !t.disabled);
     if (own.length === 0) missing.push(kind);
   }
@@ -256,7 +259,7 @@ export async function ensureLanguage(deps: LanguageDeps, spaceKey: string, lang:
 /**
  * The SendLoop's `languageReady`: true only when templates of all three kinds and the keywords
  * exist for the language and no translation is still running. Otherwise it makes sure the missing
- * pieces are being produced and returns false.
+ * pieces (excluding kinds intentionally emptied by the user) are being produced and returns false.
  */
 export function makeLanguageGate(deps: LanguageDeps): (spaceKey: string, lang: string) => Promise<boolean> {
   return async (spaceKey, lang) => {

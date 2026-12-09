@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Health } from '../../src/web/routes/Health';
 import { Templates } from '../../src/web/routes/Templates';
-import { mockFetch } from './fetch-mock';
+import { mockFetch, type Call } from './fetch-mock';
 
 afterEach(() => {
   cleanup();
@@ -62,15 +62,124 @@ describe('mailbox pause', () => {
 });
 
 describe('templates', () => {
+  const spaceCfg = {
+    config: {
+      spaceKey: 'STILO',
+      company: 'Stilonit',
+      mailbox: 'v@stilonit.example',
+      defaultLanguage: 'it',
+      autoMode: false,
+      offer: 'Maglieria',
+      limits: {},
+      fieldMap: {},
+      skipRoleAddresses: false,
+    },
+  };
+  const makeTpl = (id: string, kind: 'first' | 'followup1' | 'followup2', subject: string, disabled?: boolean) => ({
+    id,
+    spaceKey: 'STILO',
+    language: 'it',
+    kind,
+    subject,
+    body: 'Buongiorno {nome}, un testo breve.\n\n{firma}',
+    createdAt: '2026-12-07T07:15:00.000Z',
+    ...(disabled ? { disabled: true } : {}),
+  });
+
   it('shows a failed AI job with its reason, e.g. "nessun template di partenza"', async () => {
     mockFetch({
-      'GET /api/spaces/STILO/config': { config: { spaceKey: 'STILO', company: 'Stilonit', mailbox: 'v@stilonit.example', defaultLanguage: 'it', autoMode: false, offer: 'Maglieria', limits: {}, fieldMap: {}, skipRoleAddresses: false } },
-      'GET /api/spaces/STILO/templates': { spaceKey: 'STILO', language: 'it', languages: [], templates: [] },
+      'GET /api/spaces/STILO/config': spaceCfg,
+      'GET /api/spaces/STILO/templates': { spaceKey: 'STILO', language: 'it', languages: [], templates: [], emptied: [] },
       'GET /api/spaces/STILO/jobs': { jobs: [{ id: 2, type: 'translate-templates', state: 'failed', progress: 0, error: 'nessun template di partenza', updatedAt: '2026-12-07T07:15:00.000Z', params: { spaceKey: 'STILO', fromLang: 'it', toLang: 'de' } }] },
     });
     render(<Templates spaceKey="STILO" />);
     const job = await screen.findByRole('listitem', { name: /Lavoro non riuscito/ });
     expect(job.textContent).toContain('nessun template di partenza');
     expect(job.textContent).toMatch(/Traduzione/);
+  });
+
+  it('asks for inline confirmation before deleting and immediately persists the removal', async () => {
+    let stored = [
+      makeTpl('t_aaaaaaaaaa', 'first', 'Primo oggetto'),
+      makeTpl('t_bbbbbbbbbb', 'first', 'Secondo oggetto'),
+      makeTpl('t_cccccccccc', 'followup1', 'Follow 1'),
+      makeTpl('t_dddddddddd', 'followup2', 'Follow 2'),
+    ];
+    const { calls } = mockFetch({
+      'GET /api/spaces/STILO/config': spaceCfg,
+      'GET /api/spaces/STILO/templates': () => ({ spaceKey: 'STILO', language: 'it', languages: ['it'], templates: stored, emptied: [] }),
+      'GET /api/spaces/STILO/jobs': { jobs: [] },
+      'PUT /api/spaces/STILO/templates': (c: Call) => {
+        const body = c.body as { templates: typeof stored };
+        stored = body.templates;
+        return { ok: true, count: stored.length };
+      },
+    });
+    render(<Templates spaceKey="STILO" />);
+    const delBtn = await screen.findByRole('button', { name: 'Elimina «Primo oggetto»' });
+    fireEvent.click(delBtn);
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+
+    // Cancel aborts without saving.
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }));
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+    expect(screen.getByText('Primo oggetto')).toBeTruthy();
+
+    // Confirming persists immediately with the template removed.
+    fireEvent.click(screen.getByRole('button', { name: 'Elimina «Primo oggetto»' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma eliminazione «Primo oggetto»' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+    const sent = calls.find((c) => c.method === 'PUT')!.body as { language: string; templates: { id: string }[] };
+    expect(sent.language).toBe('it');
+    expect(sent.templates.map((t) => t.id)).toEqual(['t_bbbbbbbbbb', 't_cccccccccc', 't_dddddddddd']);
+    expect(screen.queryByText('Primo oggetto')).toBeNull();
+  });
+
+  it('persists disable immediately and shows a warning when a kind has no enabled templates', async () => {
+    let stored = [
+      makeTpl('t_aaaaaaaaaa', 'first', 'Unico primo'),
+      makeTpl('t_cccccccccc', 'followup1', 'Follow 1'),
+      makeTpl('t_dddddddddd', 'followup2', 'Follow 2'),
+    ];
+    const { calls } = mockFetch({
+      'GET /api/spaces/STILO/config': spaceCfg,
+      'GET /api/spaces/STILO/templates': () => ({ spaceKey: 'STILO', language: 'it', languages: ['it'], templates: stored, emptied: [] }),
+      'GET /api/spaces/STILO/jobs': { jobs: [] },
+      'PUT /api/spaces/STILO/templates': (c: Call) => {
+        const body = c.body as { templates: typeof stored };
+        stored = body.templates;
+        return { ok: true, count: stored.length };
+      },
+    });
+    render(<Templates spaceKey="STILO" />);
+    const disableBtn = await screen.findByRole('button', { name: 'Disattiva «Unico primo»' });
+    expect(screen.queryByText(/Nessun template attivo/)).toBeNull();
+
+    fireEvent.click(disableBtn);
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+    const sent = calls.find((c) => c.method === 'PUT')!.body as { templates: { id: string; disabled?: boolean }[] };
+    expect(sent.templates.find((t) => t.id === 't_aaaaaaaaaa')?.disabled).toBe(true);
+    expect(screen.getByText(/Nessun template attivo/)).toBeTruthy();
+    const noticeBody = screen.getByText(/non li ricrea da sola/i);
+    expect(noticeBody.textContent).toContain('Primo contatto');
+  });
+
+  it('restores the server list and shows an error notice when immediate save fails', async () => {
+    const initial = [
+      makeTpl('t_aaaaaaaaaa', 'first', 'Da tenere'),
+      makeTpl('t_cccccccccc', 'followup1', 'Follow 1'),
+      makeTpl('t_dddddddddd', 'followup2', 'Follow 2'),
+    ];
+    mockFetch({
+      'GET /api/spaces/STILO/config': spaceCfg,
+      'GET /api/spaces/STILO/templates': { spaceKey: 'STILO', language: 'it', languages: ['it'], templates: initial, emptied: [] },
+      'GET /api/spaces/STILO/jobs': { jobs: [] },
+      // PUT intentionally omitted -> returns 404 error
+    });
+    render(<Templates spaceKey="STILO" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Elimina «Da tenere»' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma eliminazione «Da tenere»' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByText('Da tenere')).toBeTruthy();
   });
 });

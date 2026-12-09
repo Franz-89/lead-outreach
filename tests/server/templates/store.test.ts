@@ -79,4 +79,19 @@ describe('TemplateStore', () => {
     await expect(store.save('LO', 'it', [{ ...make('first'), subject: 'x'.repeat(201) }])).rejects.toThrow();
     await expect(store.save('LO', 'it', [{ ...make('first'), body: 'x'.repeat(3001) }])).rejects.toThrow();
   });
+
+  it('tracks emptied kinds per language without creating a config issue on read', async () => {
+    const store = new TemplateStore(client);
+    expect(await store.emptiedByUser('LO', 'it')).toEqual([]);
+    expect(fake.issues).toHaveLength(0);
+
+    await store.setEmptiedByUser('LO', 'it', ['followup2', 'first', 'first']);
+    expect(await store.emptiedByUser('LO', 'it')).toEqual(['first', 'followup2']);
+    expect(await store.emptiedByUser('LO', 'de')).toEqual([]);
+    expect(fake.issues[0]!.properties.get('lead-outreach.templates.it.emptied')).toEqual(['first', 'followup2']);
+    expect(await store.languages('LO')).toEqual([]);
+
+    await store.setEmptiedByUser('LO', 'it', []);
+    expect(await store.emptiedByUser('LO', 'it')).toEqual([]);
+  });
 });

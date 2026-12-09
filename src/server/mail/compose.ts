@@ -9,6 +9,8 @@ export interface ComposeInput {
   inReplyTo?: string;
   references?: string[];
   unsubscribeSubject: string;
+  /** HTML signature of the space: replaces its plain-text twin inside `text` in the HTML part only. */
+  signature?: { text: string; html: string };
 }
 
 const escapeHtml = (s: string): string =>
@@ -23,6 +25,18 @@ function textToHtml(text: string): string {
     .filter((p) => p.length > 0)
     .map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('\n');
+}
+
+/** HTML part: the plain signature inside the text is swapped for the HTML one; left as today when it is not found. */
+function buildHtml(text: string, signature: ComposeInput['signature']): string {
+  if (!signature || signature.text === '') return textToHtml(text);
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const needle = signature.text.replace(/\r\n?/g, '\n');
+  const at = normalized.lastIndexOf(needle);
+  if (at < 0) return textToHtml(text);
+  const before = textToHtml(normalized.slice(0, at));
+  const after = textToHtml(normalized.slice(at + needle.length));
+  return [before, `<div class="signature">${signature.html}</div>`, after].filter((p) => p !== '').join('\n');
 }
 
 /** Builds the raw RFC 822 message with a tracked Message-ID. Exactly one recipient is allowed. */
@@ -42,7 +56,7 @@ export async function composeEmail(input: ComposeInput): Promise<{ raw: Buffer; 
     to,
     subject: input.subject,
     text: input.text,
-    html: textToHtml(input.text),
+    html: buildHtml(input.text, input.signature),
     messageId,
     ...(input.inReplyTo ? { inReplyTo: input.inReplyTo, references } : {}),
     headers: {

@@ -7,6 +7,7 @@ import { fieldMapSchema, spaceConfigSchema } from '../../shared/schemas.js';
 import { HttpError, type ApiDeps } from './deps.js';
 import { parse, spaceKeyParams } from './errors.js';
 import { requireConfig } from './leads.js';
+import { sanitizeSignatureHtml, signatureToText } from '../mail/signature.js';
 
 const configPatch = z.strictObject({
   spaceKey: z.string().optional(),
@@ -18,6 +19,7 @@ const configPatch = z.strictObject({
   skipRoleAddresses: z.boolean().optional(),
   offer: z.string().optional(),
   contactJql: z.string().max(2000).optional(),
+  signatureHtml: z.string().max(10000).optional(),
   /** Values are checked by `spaceConfigSchema` after merging (hard cap at most 40, windows, ...). */
   limits: z
     .strictObject({
@@ -31,6 +33,8 @@ const configPatch = z.strictObject({
     .optional(),
   fieldMap: fieldMapSchema.partial().optional(),
 });
+
+const signaturePreviewBody = z.strictObject({ html: z.string().max(10000) });
 
 /** Optional target of the hand-over; without it the lease is simply released for any PC to take. */
 const releaseBody = z.strictObject({ toMachineId: z.string().min(1).optional(), toMachineName: z.string().optional() });
@@ -96,6 +100,8 @@ export const spaceRoutes =
       const next = checkedConfig.parse({
         ...current,
         ...defined(top),
+        // Stored sanitized: whatever the client sends, the Jira property only ever holds the allowlisted markup.
+        ...(top.signatureHtml !== undefined ? { signatureHtml: sanitizeSignatureHtml(top.signatureHtml) } : {}),
         spaceKey: key,
         limits: { ...current.limits, ...defined(limits) },
         fieldMap: { ...current.fieldMap, ...defined(fieldMap) },
@@ -113,6 +119,14 @@ export const spaceRoutes =
       await writeSpaceConfig(client, key, next);
       await deps.runtime.refreshSpace(key);
       return { config: next };
+    });
+
+    // Preview of a signature as it will be sent; nothing is written.
+    app.post('/spaces/:key/signature/preview', async (req) => {
+      parse(spaceKeyParams, req.params);
+      const { html } = parse(signaturePreviewBody, req.body);
+      const clean = sanitizeSignatureHtml(html);
+      return { html: clean, text: signatureToText(clean) };
     });
 
     app.post('/spaces/:key/lease/take', async (req) => {

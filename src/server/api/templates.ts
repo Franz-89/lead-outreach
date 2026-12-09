@@ -29,8 +29,12 @@ export async function listTemplates(deps: ApiDeps, spaceKey: string, query: { la
   const store = new TemplateStore(client);
   const lang = query.lang ?? cfg.defaultLanguage;
   const kinds = query.kind ? [query.kind] : TEMPLATE_KINDS;
-  const templates = (await Promise.all(kinds.map((kind) => store.list(spaceKey, lang, kind)))).flat();
-  return { spaceKey, language: lang, languages: await store.languages(spaceKey), templates };
+  const [templatesByKind, languages, emptied] = await Promise.all([
+    Promise.all(kinds.map((kind) => store.list(spaceKey, lang, kind))),
+    store.languages(spaceKey),
+    store.emptiedByUser(spaceKey, lang),
+  ]);
+  return { spaceKey, language: lang, languages, templates: templatesByKind.flat(), emptied };
 }
 
 export const templateRoutes =
@@ -53,7 +57,27 @@ export const templateRoutes =
       const client = deps.jira();
       await requireConfig(client, key);
       // The same lock the AI jobs use to append variants.
-      await withKeyedLock(`templates:${key}:${body.language}`, () => new TemplateStore(client).save(key, body.language, body.templates));
+      await withKeyedLock(`templates:${key}:${body.language}`, async () => {
+        const store = new TemplateStore(client);
+        const previousByKind = new Map<TemplateKind, number>();
+        for (const kind of TEMPLATE_KINDS) {
+          previousByKind.set(kind, (await store.list(key, body.language, kind)).length);
+        }
+        const prevEmptied = await store.emptiedByUser(key, body.language);
+        const nextEmptiedSet = new Set<TemplateKind>(prevEmptied);
+        for (const kind of TEMPLATE_KINDS) {
+          const nextEnabled = body.templates.filter((t) => t.kind === kind && !t.disabled).length;
+          if (nextEnabled >= 1) {
+            nextEmptiedSet.delete(kind);
+          } else if ((previousByKind.get(kind) ?? 0) >= 1) {
+            nextEmptiedSet.add(kind);
+          }
+        }
+        const nextEmptied = TEMPLATE_KINDS.filter((k) => nextEmptiedSet.has(k));
+        const changed = nextEmptied.length !== prevEmptied.length || nextEmptied.some((k, i) => k !== prevEmptied[i]);
+        await store.save(key, body.language, body.templates);
+        if (changed) await store.setEmptiedByUser(key, body.language, nextEmptied);
+      });
       return { ok: true, count: body.templates.length };
     });
 

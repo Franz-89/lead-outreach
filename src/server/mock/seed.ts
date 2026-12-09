@@ -99,7 +99,7 @@ interface Lead {
 interface SpaceSpec {
   key: string;
   name: string;
-  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql'> & {
+  config: Omit<SpaceConfig, 'fieldMap' | 'limits' | 'allowExternalApproval' | 'paused' | 'mailboxPaused' | 'contactJql' | 'signatureHtml'> & {
     limits?: Record<string, unknown>;
     paused?: boolean;
   };

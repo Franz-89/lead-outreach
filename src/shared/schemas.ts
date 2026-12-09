@@ -90,6 +90,8 @@ export const spaceConfigSchema = z.object({
   limits: limitsSchema.default(() => limitsSchema.parse({})),
   fieldMap: fieldMapSchema,
   skipRoleAddresses: z.boolean().default(true),
+  /** HTML signature of the emails (sanitized on save). Empty: the simple signature, sender name and company. */
+  signatureHtml: z.string().max(10000).default(''),
   /** Description of the offer and tone, given to the AI. */
   offer: z.string(),
 });

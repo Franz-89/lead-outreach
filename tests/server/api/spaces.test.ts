@@ -38,6 +38,19 @@ describe('space routes', () => {
     expect((await readSpaceConfig(h.client, 'LO'))?.contactJql).toBe('labels = invia');
   });
 
+  it('PUT stores the signature sanitized; the preview route sanitizes without writing', async () => {
+    const h = await makeHarness();
+    h.seedSpace();
+    const res = await h.inject('PUT', '/api/spaces/LO/config', { signatureHtml: '<b>Mario</b><script>x()</script><img src="data:image/png;base64,AA">' });
+    expect(res.status).toBe(200);
+    expect((await readSpaceConfig(h.client, 'LO'))?.signatureHtml).toBe('<b>Mario</b>');
+    const preview = await h.inject('POST', '/api/spaces/LO/signature/preview', { html: '<p onclick="x()">Hi<br><a href="https://a.test">site</a></p>' });
+    expect(preview.status).toBe(200);
+    expect(preview.json.html).not.toContain('onclick');
+    expect(preview.json.text).toBe('Hi\nsite (https://a.test)');
+    expect((await readSpaceConfig(h.client, 'LO'))?.signatureHtml).toBe('<b>Mario</b>');
+  });
+
   it('PUT merges a partial change, keeps the rest and tells the runtime', async () => {
     const h = await makeHarness();
     h.seedSpace();

@@ -283,6 +283,18 @@ describe('SendLoop.tick: happy path and ordering', () => {
     expect(h.db.select().from(leadsCache).where(eq(leadsCache.issueKey, 'LO-1')).get()?.outreachStatus).toBe('primo contatto inviato');
   });
 
+  it('uses the space HTML signature: resolved text in the body, HTML in the html part', async () => {
+    const h = harness();
+    h.cfgs.LO!.signatureHtml = '<b>Mario Verdi</b><br>Acme Srl<script>x()</script>';
+    enqueue(h, 'LO', 1, 'mario@rossi.example', 'da contattare');
+    const r = await h.loop.tick(T0);
+    expect(r.sent).toHaveLength(1);
+    const parsed = await simpleParser((h.smtp.send.mock.calls[0] as unknown[])[2] as Buffer);
+    expect(parsed.html).toContain('<div class="signature"><b>Mario Verdi</b><br />Acme Srl</div>');
+    expect(parsed.html).not.toContain('script');
+    expect(parsed.text).not.toContain('<b>');
+  });
+
   it('appends the localized visible opt-out line to text and html', async () => {
     const h = harness();
     enqueue(h, 'LO', 1, 'mario@rossi.example', 'da contattare');

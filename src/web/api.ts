@@ -205,6 +205,9 @@ export const api = {
   /** A partial change: the server merges it into the shared configuration. */
   saveConfig: (key: string, patch: Record<string, unknown>) =>
     call<{ config: SpaceConfig }>('PUT', `/api/spaces/${enc(key)}/config`, patch).then((r) => r.config),
+  /** Sanitized HTML and plain-text version of a signature, exactly as it will be sent; nothing is written. */
+  previewSignature: (key: string, html: string) =>
+    call<{ html: string; text: string }>('POST', `/api/spaces/${enc(key)}/signature/preview`, { html }),
   badges: (key: string) => call<Badges>('GET', `/api/spaces/${enc(key)}/badges`),
 
   conversations: (key: string, filter?: ConversationFilter) =>
@@ -228,7 +231,7 @@ export const api = {
   releaseLease: (key: string) => call<{ ok: true }>('POST', `/api/spaces/${enc(key)}/lease/release`, {}),
 
   templates: (key: string, lang?: string) =>
-    call<{ spaceKey: string; language: string; languages: string[]; templates: Template[] }>('GET', `/api/spaces/${enc(key)}/templates${lang ? `?lang=${enc(lang)}` : ''}`),
+    call<{ spaceKey: string; language: string; languages: string[]; templates: Template[]; emptied: TemplateKind[] }>('GET', `/api/spaces/${enc(key)}/templates${lang ? `?lang=${enc(lang)}` : ''}`),
   /** Replaces all the templates of one language; validated with the shared schema before it leaves. */
   saveTemplates: (key: string, language: string, templates: Template[]) =>
     call<{ ok: true; count: number }>('PUT', `/api/spaces/${enc(key)}/templates`, { language, templates: templates.map((t) => templateSchema.parse(t)) }),

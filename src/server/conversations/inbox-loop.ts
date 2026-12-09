@@ -14,6 +14,7 @@ import { addExclusion } from '../jira/space-config.js';
 import { cachedLeadStatus, emitLeadTransition, type EventSink } from '../events/bus.js';
 import { type SpaceConfig } from '../../shared/schemas.js';
 import { composeEmail } from '../mail/compose.js';
+import { resolveSignature } from '../mail/signature.js';
 import type { ImapMailbox } from '../mail/imap.js';
 import { classifyInbound, referencedIds } from '../mail/inbound.js';
 import { addBusinessDays, SCHEDULE_ZONE } from '../scheduler/calendar.js';
@@ -657,8 +658,8 @@ export class InboxLoop {
       substantive: isSubstantive(reply.textTrimmed),
     });
     // The signature is added here, never by the AI. A draft too big for the property is never truncated.
-    const signature = `${ctx.mb.settings.displayName}\n${cfg.company}`;
-    const fullDraft = decision.draft ? `${decision.draft}\n\n${signature}` : undefined;
+    const signature = resolveSignature(cfg, ctx.mb.settings.displayName);
+    const fullDraft = decision.draft ? `${decision.draft}\n\n${signature.text}` : undefined;
     if (fullDraft !== undefined && fullDraft.length > MAX_BODY_CHARS) {
       decision = { status: 'richiede attenzione', sendNow: false, exclude: false };
     }
@@ -680,6 +681,7 @@ export class InboxLoop {
           to: lead.email,
           subject,
           text: fullDraft,
+          ...(signature.html ? { signature: { text: signature.text, html: signature.html } } : {}),
           inReplyTo: key,
           references,
           unsubscribeSubject: UNSUBSCRIBE_SUBJECT,

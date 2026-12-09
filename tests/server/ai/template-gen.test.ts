@@ -426,6 +426,38 @@ describe('ensureLanguage and the language gate', () => {
     expect(runner.list(undefined, ['pending'])).toHaveLength(2);
     expect(runner.list()).toHaveLength(2);
   });
+
+  it('does not queue translation for kinds emptied by the user, while still filling never-filled kinds', async () => {
+    await setup('it');
+    await store.save('LO', 'de', [template('first', 'de', 1)]);
+    await store.setEmptiedByUser('LO', 'de', ['followup1']);
+    const runner = makeRunner(ai());
+    await ensureLanguage(deps(runner), 'LO', 'de');
+    expect(runner.list('translate-templates').map((j) => j.params)).toEqual([
+      { spaceKey: 'LO', fromLang: 'it', toLang: 'de', kinds: ['followup2'] },
+    ]);
+  });
+
+  it('returns false from the language gate for an emptied kind without queuing a translation job', async () => {
+    await setup('it');
+    // Populate de fully, then empty followup1 (as the user would via PUT).
+    const runner = makeRunner(ai());
+    const gate = makeLanguageGate(deps(runner));
+    expect(await gate('LO', 'de')).toBe(false);
+    await runner.runPending();
+    expect(await gate('LO', 'de')).toBe(true);
+    const beforeJobs = runner.list().length;
+
+    const existing = [
+      ...(await store.list('LO', 'de', 'first')),
+      ...(await store.list('LO', 'de', 'followup2')),
+    ];
+    await store.save('LO', 'de', existing);
+    await store.setEmptiedByUser('LO', 'de', ['followup1']);
+
+    expect(await gate('LO', 'de')).toBe(false);
+    expect(runner.list()).toHaveLength(beforeJobs);
+  });
 });
 
 describe('similarity', () => {

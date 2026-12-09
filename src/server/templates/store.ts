@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { JiraClient } from '../jira/client.js';
 import { readChunked, writeChunked } from '../jira/chunked-property.js';
 import { findConfigIssue, findOrCreateConfigIssue } from '../jira/space-config.js';
@@ -7,6 +8,8 @@ import { TEMPLATE_KINDS, templateSchema, type Template, type TemplateKind } from
 const PER_CHUNK = 3;
 
 const propertyKey = (language: string, kind: TemplateKind) => `lead-outreach.templates.${language}.${kind}`;
+const emptiedKey = (language: string) => `lead-outreach.templates.${language}.emptied`;
+const emptiedSchema = z.array(z.enum(TEMPLATE_KINDS));
 
 export class TemplateStore {
   constructor(private readonly client: JiraClient) {}
@@ -49,5 +52,23 @@ export class TemplateStore {
         PER_CHUNK,
       );
     }
+  }
+
+  /** Kinds the user intentionally emptied or disabled completely for this language; [] when missing. */
+  async emptiedByUser(spaceKey: string, language: string): Promise<TemplateKind[]> {
+    const issueKey = await findConfigIssue(this.client, spaceKey);
+    if (!issueKey) return [];
+    const raw = await this.client.getProperty<unknown>(issueKey, emptiedKey(language));
+    if (raw === null) return [];
+    const parsed = emptiedSchema.parse(raw);
+    return TEMPLATE_KINDS.filter((k) => parsed.includes(k));
+  }
+
+  /** Persists the kinds the user intentionally left without enabled templates for this language. */
+  async setEmptiedByUser(spaceKey: string, language: string, kinds: TemplateKind[]): Promise<void> {
+    const parsed = emptiedSchema.parse(kinds);
+    const unique = TEMPLATE_KINDS.filter((k) => parsed.includes(k));
+    const issueKey = await findOrCreateConfigIssue(this.client, spaceKey);
+    await this.client.setProperty(issueKey, emptiedKey(language), unique);
   }
 }

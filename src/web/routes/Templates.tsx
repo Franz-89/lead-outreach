@@ -24,11 +24,29 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
 
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+
   // Take what the server has, unless there are unsaved edits.
   useEffect(() => {
-    if (data.data && !dirty) setLocal(data.data.templates);
-  }, [data.data, dirty]);
+    if (data.data && !dirtyRef.current) setLocal(data.data.templates);
+  }, [data.data]);
   useEffect(() => setShown(PAGE), [kind, lang]);
+  useEffect(() => {
+    setSaved(false);
+    setError(null);
+  }, [lang]);
+
+  // Warn before closing or reloading the page while text edits are unsaved.
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
 
   const language = data.data?.language ?? lang ?? config.data?.defaultLanguage ?? 'it';
 
@@ -59,22 +77,45 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
     setSaved(false);
   };
   const update = (t: Template) => change(local.map((x) => (x.id === t.id ? t : x)));
-  const remove = (id: string) => change(local.filter((x) => x.id !== id));
 
-  async function save() {
+  async function save(next: Template[] = local, restoreOnError = false) {
     setSaving(true);
     setError(null);
     try {
-      await api.saveTemplates(spaceKey, language, local);
+      await api.saveTemplates(spaceKey, language, next);
       setDirty(false);
       setSaved(true);
       data.reload();
     } catch (err) {
       setError(err);
+      if (restoreOnError) {
+        setLocal(data.data?.templates ?? []);
+        setDirty(false);
+      }
     } finally {
       setSaving(false);
     }
   }
+
+  const toggleDisabled = (t: Template) => {
+    const next = local.map((x) => (x.id === t.id ? { ...x, disabled: x.disabled ? undefined : true } : x));
+    setLocal(next);
+    setSaved(false);
+    void save(next, true);
+  };
+
+  const remove = (id: string) => {
+    const next = local.filter((x) => x.id !== id);
+    setLocal(next);
+    setSaved(false);
+    void save(next, true);
+  };
+
+  const emptied = useMemo(() => new Set<TemplateKind>(data.data?.emptied ?? []), [data.data]);
+  const emptyKinds = useMemo(
+    () => (data.data ? TEMPLATE_KINDS.filter((k) => byKind[k].every((t) => Boolean(t.disabled))) : []),
+    [data.data, byKind],
+  );
 
   const languages = useMemo(() => [...new Set([...(data.data?.languages ?? []), language, config.data?.defaultLanguage ?? 'it'])].sort(), [data.data, language, config.data]);
 
@@ -84,11 +125,11 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
         <div className="row">
           <div className="field" style={{ width: '12rem' }}>
             <label htmlFor="tpl-lang">Lingua</label>
-            <select id="tpl-lang" value={language} disabled={dirty} onChange={(e) => setLang(e.target.value)}>
+            <select id="tpl-lang" value={language} disabled={dirty || saving} onChange={(e) => setLang(e.target.value)}>
               {languages.map((l) => <option key={l} value={l}>{languageName(l)} ({l})</option>)}
             </select>
           </div>
-          <AddLanguage disabled={dirty} existing={languages} onAdd={(l) => setLang(l)} />
+          <AddLanguage disabled={dirty || saving} existing={languages} onAdd={(l) => setLang(l)} />
         </div>
         <div className="row">
           {dirty && <Chip tone="warn">Modifiche non salvate</Chip>}
@@ -98,6 +139,21 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
       </section>
       {error != null && <Notice tone="bad" title="Salvataggio non riuscito">{errorText(error)}</Notice>}
       {saved && !dirty && <Notice tone="ok" live>Template salvati.</Notice>}
+      {emptyKinds.length > 0 && (
+        <Notice tone="warn" title="Nessun template attivo">
+          {emptyKinds.length === 1 ? (
+            <>
+              Per {languageName(language).toLowerCase()} non ci sono template attivi per «{KIND_LABEL[emptyKinds[0]!]}».
+              {' '}I lead in questa lingua non riceveranno email di questo tipo finché non aggiungi o riattivi un template: l’app non li ricrea da sola.
+            </>
+          ) : (
+            <>
+              Per {languageName(language).toLowerCase()} non ci sono template attivi per: {emptyKinds.map((k) => KIND_LABEL[k]).join(', ')}.
+              {' '}I lead in questa lingua non riceveranno email di questi tipi finché non aggiungi o riattivi almeno un template: l’app non li ricrea da sola.
+            </>
+          )}
+        </Notice>
+      )}
 
       <JobsPanel jobs={jobs.data ?? []} />
 
@@ -117,12 +173,25 @@ export function Templates({ spaceKey }: { spaceKey: string }) {
               byKind[kind].length === 0 ? (
                 <div className="empty">
                   <h3>Nessuna variante</h3>
-                  <p>Per {KIND_LABEL[kind].toLowerCase()} in {languageName(language).toLowerCase()} non c’è ancora nessun template. Generali con l’IA qui a fianco.</p>
+                  <p>
+                    {emptied.has(kind)
+                      ? `Hai rimosso tutti i template di ${KIND_LABEL[kind].toLowerCase()} in ${languageName(language).toLowerCase()}. L’app non li ricrea da sola: puoi generarne di nuovi con l’IA qui a fianco.`
+                      : `Per ${KIND_LABEL[kind].toLowerCase()} in ${languageName(language).toLowerCase()} non c’è ancora nessun template. Generali con l’IA qui a fianco.`}
+                  </p>
                 </div>
               ) : (
                 <>
                   <div>
-                    {byKind[kind].slice(0, shown).map((t) => <TemplateItem key={t.id} template={t} onChange={update} onRemove={() => remove(t.id)} />)}
+                    {byKind[kind].slice(0, shown).map((t) => (
+                      <TemplateItem
+                        key={t.id}
+                        template={t}
+                        busy={saving}
+                        onEdit={update}
+                        onToggle={() => toggleDisabled(t)}
+                        onRemove={() => remove(t.id)}
+                      />
+                    ))}
                   </div>
                   {byKind[kind].length > shown && (
                     <div className="panel-pad"><button className="btn btn-sm" onClick={() => setShown(shown + PAGE)}>Mostra altre ({byKind[kind].length - shown})</button></div>
@@ -159,8 +228,21 @@ function AddLanguage({ onAdd, existing, disabled }: { onAdd: (l: string) => void
   );
 }
 
-function TemplateItem({ template: t, onChange, onRemove }: { template: Template; onChange: (t: Template) => void; onRemove: () => void }) {
+function TemplateItem({
+  template: t,
+  busy,
+  onEdit,
+  onToggle,
+  onRemove,
+}: {
+  template: Template;
+  busy: boolean;
+  onEdit: (t: Template) => void;
+  onToggle: () => void;
+  onRemove: () => void;
+}) {
   const [editing, setEditing] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [subject, setSubject] = useState(t.subject);
   const [body, setBody] = useState(t.body);
   const bad = subject.trim() === '' || body.trim() === '' || subject.length > 200 || body.length > 3000;
@@ -178,7 +260,7 @@ function TemplateItem({ template: t, onChange, onRemove }: { template: Template;
           <span className="hint">Segnaposto: {'{nome|Buongiorno}'}, {'{cognome}'}, {'{azienda|la vostra azienda}'}, {'{mittente}'}. Il testo finisce con {'{firma}'}. Dopo la barra c’è il testo di ripiego.</span>
         </div>
         <div className="row">
-          <button className="btn btn-primary btn-sm" disabled={bad} onClick={() => { onChange({ ...t, subject: subject.trim(), body: body.trim() }); setEditing(false); }}>Fatto</button>
+          <button className="btn btn-primary btn-sm" disabled={bad || busy} onClick={() => { onEdit({ ...t, subject: subject.trim(), body: body.trim() }); setEditing(false); }}>Fatto</button>
           <button className="btn btn-sm" onClick={() => { setSubject(t.subject); setBody(t.body); setEditing(false); }}>Annulla</button>
         </div>
       </div>
@@ -195,9 +277,53 @@ function TemplateItem({ template: t, onChange, onRemove }: { template: Template;
       </div>
       <pre>{t.body}</pre>
       <div className="row">
-        <button className="btn btn-sm" aria-label={`Modifica «${t.subject}»`} onClick={() => setEditing(true)}>Modifica</button>
-        <button className="btn btn-sm" aria-label={`${t.disabled ? 'Riattiva' : 'Disattiva'} «${t.subject}»`} onClick={() => onChange({ ...t, disabled: t.disabled ? undefined : true })}>{t.disabled ? 'Riattiva' : 'Disattiva'}</button>
-        <button className="btn btn-ghost btn-sm" aria-label={`Elimina «${t.subject}»`} onClick={onRemove}>Elimina</button>
+        {confirmingDelete ? (
+          <>
+            <button
+              className="btn btn-danger btn-sm"
+              disabled={busy}
+              aria-label={`Conferma eliminazione «${t.subject}»`}
+              onClick={() => {
+                setConfirmingDelete(false);
+                onRemove();
+              }}
+            >
+              Conferma eliminazione
+            </button>
+            <button className="btn btn-sm" disabled={busy} onClick={() => setConfirmingDelete(false)}>Annulla</button>
+          </>
+        ) : (
+          <>
+            <button
+              className="btn btn-sm"
+              disabled={busy}
+              aria-label={`Modifica «${t.subject}»`}
+              onClick={() => {
+                setSubject(t.subject);
+                setBody(t.body);
+                setEditing(true);
+              }}
+            >
+              Modifica
+            </button>
+            <button
+              className="btn btn-sm"
+              disabled={busy}
+              aria-label={`${t.disabled ? 'Riattiva' : 'Disattiva'} «${t.subject}»`}
+              onClick={onToggle}
+            >
+              {t.disabled ? 'Riattiva' : 'Disattiva'}
+            </button>
+            <button
+              className="btn btn-ghost btn-sm"
+              disabled={busy}
+              aria-label={`Elimina «${t.subject}»`}
+              onClick={() => setConfirmingDelete(true)}
+            >
+              Elimina
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -239,7 +365,11 @@ function JobsPanel({ jobs }: { jobs: JobInfo[] }) {
             {j.state === 'failed' && (
               <p>
                 <strong>Motivo:</strong> {j.error ?? 'errore sconosciuto'}
-                <span className="muted small" style={{ display: 'block' }}>L’app riprova da sola dopo qualche minuto, quando un lead ha bisogno di quella lingua.</span>
+                {j.type !== 'generate-templates' && (
+                  <span className="muted small" style={{ display: 'block' }}>
+                    L’app riprova da sola dopo qualche minuto per le lingue e i tipi mai compilati, quando un lead ne ha bisogno (non ricrea i tipi che hai svuotato o disattivato).
+                  </span>
+                )}
               </p>
             )}
             <span className="muted small">{fmtDateTime(j.updatedAt)}</span>

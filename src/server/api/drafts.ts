@@ -19,6 +19,7 @@ import { JiraError } from '../jira/client.js';
 import { emitLeadTransition } from '../events/bus.js';
 import { setLeadStatus } from '../jira/leads.js';
 import { forgetDraftStates } from './badge-cache.js';
+import { resolveSignature } from '../mail/signature.js';
 import { HttpError, nowOf, type ApiDeps } from './deps.js';
 import { issueKeyParams, parse, spaceOfIssue } from './errors.js';
 import { liveStatus } from './leads.js';
@@ -172,11 +173,10 @@ export async function regenerateDraft(deps: ApiDeps, issueKey: string, operatorH
   }
   // As in the inbox loop, the signature is added here and never by the AI.
   const sender = deps.settings.load().mailboxes.find((m) => m.address.toLowerCase() === draft.mailbox.toLowerCase());
-  const signature = sender ? `${sender.displayName}
-${cfg.company}` : cfg.company;
+  const signature = resolveSignature(cfg, sender?.displayName ?? '');
   const body = `${analysis.bozza}
 
-${signature}`;
+${signature.text}`;
   if (body.length > MAX_BODY_CHARS) throw new HttpError(409, 'draft-too-long', 'La bozza generata è troppo lunga');
   const next: ReplyDraft = {
     ...draft,
