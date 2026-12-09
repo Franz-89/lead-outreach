@@ -4,6 +4,16 @@ App locale per Windows (server Fastify + interfaccia React) che invia email comm
 
 Tutto gira sul tuo PC: il database è un file SQLite locale e le credenziali (token Jira, password IONOS) stanno nel portachiavi di Windows (Gestione credenziali), mai in file. Il documento di design è in `docs/superpowers/specs/2026-12-07-lead-outreach-design.md`.
 
+**Vuoi solo vederla?** Vai a [Prova rapida con dati finti](#prova-rapida-con-dati-finti): 5 minuti, nessun account, nessuna email inviata. Per provarla con Jira e una casella vera, senza rischi, segui [Prova reale sui tuoi indirizzi](#prova-reale-sui-tuoi-indirizzi).
+
+## Come funziona, in breve
+
+1. I lead sono le issue degli spazi Jira (Hermes Casa, Hermes HR, Stilonit, …). Jira resta la fonte di tutto: stato del lead, storico degli invii, bozze, configurazione condivisa.
+2. Per ogni lead "da contattare" l'app sceglie a rotazione un template nella lingua del lead e lo invia dalla casella IONOS dello spazio, con limiti giornalieri, fasce orarie, pause casuali tra un invio e l'altro e riscaldamento delle caselle nuove. Primo contatto e follow-up (dopo 4 e 9 giorni lavorativi) partono da soli.
+3. L'app legge la posta in arrivo ogni 5 minuti, ma considera **solo le risposte ai propri messaggi**. L'IA locale (Claude Code o Codex) classifica la risposta e scrive una bozza.
+4. Le bozze aspettano la tua **approvazione** (anche in blocco). Le conversazioni concluse non ricevono "grazie"; le richieste di chiamata o incontro vengono segnalate e mai gestite in automatico; le richieste di disiscrizione escludono il lead per sempre.
+5. Una casella con rimbalzi alti o DNS non a posto (SPF, DKIM, DMARC) viene fermata da sola.
+
 ## Requisiti
 
 - **Node.js 22 o successivo** (`node -v`).
@@ -13,7 +23,11 @@ Tutto gira sul tuo PC: il database è un file SQLite locale e le credenziali (to
 
 ## Installazione
 
+Serve anche **Git**. Da PowerShell, nella cartella dove vuoi il progetto:
+
 ```
+git clone https://github.com/Franz-89/lead-outreach.git
+cd lead-outreach
 npm ci
 npm run build
 ```
@@ -30,7 +44,23 @@ npm start
 
 Poi apri **http://localhost:4780**. Per cambiare porta imposta la variabile `PORT`; per spostare i dati imposta `LEAD_OUTREACH_DATA_DIR` (vedi `.env.example`: l'app legge solo le variabili d'ambiente, non il file `.env`).
 
-L'app invia e legge la posta **solo mentre è aperta**: al riavvio riprende dalla coda e ricalcola gli orari.
+L'app invia e legge la posta **solo mentre è aperta**: al riavvio riprende dalla coda e ricalcola gli orari. Per fermarla premi `Ctrl+C` nella finestra di PowerShell.
+
+## Prova rapida con dati finti
+
+Per vedere l'interfaccia e il flusso senza toccare nulla di reale. Dopo l'installazione:
+
+```
+npm run dev:mock
+```
+
+Apri **http://localhost:5173** (in questa modalità l'interfaccia è sulla porta 5173, non 4780). Un riquadro nella console conferma "MODALITA' MOCK".
+
+- Ci sono tre spazi finti (Hermes Casa, Hermes HR, Stilonit) con lead, conversazioni, bozze da approvare, coda di invio, template e semafori di salute già pronti.
+- Puoi approvare, modificare e scartare bozze, mettere in pausa uno spazio, cambiare impostazioni e provare la procedura guidata.
+- **Non parte nessuna email**, non c'è IA vera (le risposte sono simulate) e non si usa il portachiavi. I dati stanno in una cartella temporanea e si azzerano a ogni avvio.
+
+Per fermarla: `Ctrl+C`.
 
 ## Configurazione iniziale
 
@@ -59,6 +89,46 @@ Due modi per segnare i lead:
 
 - **Campo Outreach stato = "da contattare".** Impostalo sulle singole issue oppure su molte insieme con la modifica in blocco di Jira: cerca le issue, poi **Strumenti** (o "...") → **Modifica in blocco** → seleziona le issue → **Modifica issue** → campo **Outreach stato** → "da contattare" → conferma.
 - **Filtro JQL dello spazio.** In **Impostazioni** dello spazio, sezione "Lead da contattare", puoi indicare un filtro JQL, per esempio `labels = da-contattare`. Le issue senza Outreach stato che corrispondono al filtro vengono contattate. Il filtro vale solo dentro lo spazio e l'app lo verifica con Jira quando lo salvi e di nuovo prima di ogni primo contatto. Se lo lasci vuoto, contano solo le issue con "da contattare".
+
+## Prova reale sui tuoi indirizzi
+
+Per provare tutto il giro vero (Jira, invio, risposta, bozza) **scrivendo solo a te stesso**. Non usare gli spazi Jira veri: i primi contatti partono senza approvazione.
+
+**Cosa ti serve**
+
+- Uno **spazio Jira di prova** (per esempio con chiave `TEST`), separato da Hermes Casa, Hermes HR e Stilonit.
+- Una **casella IONOS** con SPF, DKIM e DMARC già configurati (`docs/setup-ionos.md`). Se il controllo DNS non passa, la casella resta bloccata e non parte nulla: è voluto.
+- Due o tre **indirizzi tuoi** (per esempio un Gmail e un Outlook) che faranno da lead.
+- Claude Code installato e autenticato (`claude` deve rispondere in PowerShell).
+
+**Passi**
+
+1. Avvia l'app con una cartella dati separata, così la prova non si mescola con l'uso vero:
+
+   ```
+   $env:LEAD_OUTREACH_DATA_DIR = "$HOME\lead-outreach-prova"
+   npm start
+   ```
+
+   Apri http://localhost:4780.
+2. Nella procedura guidata collega Jira e la casella, e alla voce **Spazi** scegli **solo lo spazio di prova**. Completa preparazione e mappatura dei campi.
+3. Crea 10 lead finti che puntano ai tuoi indirizzi. In un'altra finestra di PowerShell, nella cartella del progetto, imposta la stessa cartella dati (lo script legge da lì le impostazioni dell'app) e fai prima una prova a secco (non scrive nulla):
+
+   ```
+   $env:LEAD_OUTREACH_DATA_DIR = "$HOME\lead-outreach-prova"
+   npx tsx scripts/seed-test-jira.ts --space TEST --to tuo.indirizzo@gmail.com,tuo.indirizzo@outlook.it
+   ```
+
+   Se l'elenco è giusto, ripeti con `--confirm` alla fine per crearli davvero. Lo script usa le credenziali già salvate dall'app e imposta i lead a "da contattare".
+4. Nella scheda **Template** dello spazio genera alcuni template con l'IA e rileggili.
+5. Controlla **Salute casella**: deve essere verde. Se è rossa, il motivo è scritto lì (di solito SPF o DKIM: vedi `docs/setup-ionos.md`).
+6. Guarda la **Coda di invio**. Le email partono solo nei giorni lavorativi, nelle fasce 09:00–12:00 e 14:30–17:30, con una pausa casuale di 1,5–7 minuti tra due invii. Una casella nuova nella prima settimana invia al massimo 5 email al giorno: la prova è lenta di proposito.
+7. Quando ricevi un'email, **rispondi** dal tuo indirizzo. Entro 5 minuti l'app legge la risposta e in **Conversazioni** compare la bozza da approvare. Approvala e controlla che la risposta arrivi nello stesso thread.
+8. Prova anche i casi speciali, rispondendo a email diverse:
+   - "Grazie, non siamo interessati" → conversazione conclusa, nessuna risposta;
+   - "Mi può chiamare domani?" → segnalata come "richiede attenzione", nessuna risposta automatica;
+   - il pulsante **Annulla iscrizione** di Gmail o Outlook, oppure una risposta "non scrivetemi più" → lead "disiscritto" ed escluso.
+9. Alla fine: ferma l'app (`Ctrl+C`), cancella le issue di prova in Jira e, se vuoi, la cartella `lead-outreach-prova`. Le credenziali restano in Gestione credenziali di Windows, alla voce `lead-outreach`: puoi toglierle da lì.
 
 ## Un solo PC invia per ogni spazio
 
