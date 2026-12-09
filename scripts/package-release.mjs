@@ -16,7 +16,7 @@ const tag = args.find((a) => !a.startsWith('--')) ?? process.env.GITHUB_REF_NAME
 
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const entries = ['dist', 'node_modules', 'drizzle', 'package.json', 'launcher/launcher.mjs', 'launcher/start.cmd'];
-const zipName = `lead-outreach-v${version}-win-x64-abi${process.versions.modules}.zip`;
+const zipName = `lead-outreach-v${version}-win-x64.zip`;
 const outDir = join(root, 'release');
 
 if (tag && tag !== `v${version}` && !tag.startsWith(`v${version}-`)) {

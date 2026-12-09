@@ -27,7 +27,6 @@ import {
 } from '../../launcher/launcher.mjs';
 
 const tarCmd = resolveTarCommand();
-const currentAbi = process.versions.modules;
 
 const tempDirs: string[] = [];
 const activeLaunchers: LauncherController[] = [];
@@ -132,14 +131,12 @@ function buildPackageZip(
   outDir: string,
   version: string,
   opts: {
-    abi?: string;
     healthy?: boolean;
     launcherContent?: string;
     startCmdContent?: string;
     corruptSha?: boolean;
   } = {},
 ): { zipName: string; shaName: string; zipPath: string; sha256Content: string } {
-  const abi = opts.abi ?? currentAbi;
   const stageDir = makeTempDir(`pkg-stage-${version}-`);
   mkdirSync(join(stageDir, 'dist', 'server'), { recursive: true });
   writeFileSync(join(stageDir, 'package.json'), JSON.stringify({ name: 'fake-server', version, type: 'module' }));
@@ -158,7 +155,7 @@ function buildPackageZip(
   }
 
   mkdirSync(outDir, { recursive: true });
-  const zipName = expectedAssetName(version, abi);
+  const zipName = expectedAssetName(version);
   const shaName = `${zipName}.sha256`;
   const zipPath = join(outDir, zipName);
   execFileSync(tarCmd, ['-a', '-cf', zipPath, '-C', stageDir, '.'], { windowsHide: true });
@@ -274,37 +271,34 @@ describe('launcher pure helpers', () => {
     expect(isNewerVersion('0.1.9', '0.2.0')).toBe(false);
   });
 
-  it('selects release assets matching the running Node ABI and ignores drafts/prereleases', () => {
+  it('selects the single win-x64 package and ignores drafts/prereleases', () => {
     const release: GithubRelease = {
       tag_name: 'v0.3.0',
       draft: false,
       prerelease: false,
       assets: [
-        { name: 'lead-outreach-v0.3.0-win-x64-abi127.zip', browser_download_url: 'http://x/127.zip' },
-        { name: 'lead-outreach-v0.3.0-win-x64-abi127.zip.sha256', browser_download_url: 'http://x/127.sha' },
-        { name: 'lead-outreach-v0.3.0-win-x64-abi137.zip', browser_download_url: 'http://x/137.zip' },
-        { name: 'lead-outreach-v0.3.0-win-x64-abi137.zip.sha256', browser_download_url: 'http://x/137.sha' },
+        { name: 'lead-outreach-v0.3.0-win-x64.zip', browser_download_url: 'http://x/pkg.zip' },
+        { name: 'lead-outreach-v0.3.0-win-x64.zip.sha256', browser_download_url: 'http://x/pkg.sha' },
+        { name: 'lead-outreach-v0.3.0-linux-x64.zip', browser_download_url: 'http://x/linux.zip' },
       ],
     };
 
-    const match = selectReleaseAssets(release, '137');
-    expect(match).toEqual({
+    expect(expectedAssetName('v0.3.0')).toBe('lead-outreach-v0.3.0-win-x64.zip');
+    expect(selectReleaseAssets(release)).toEqual({
       version: '0.3.0',
-      zipAsset: { name: 'lead-outreach-v0.3.0-win-x64-abi137.zip', browser_download_url: 'http://x/137.zip' },
-      sha256Asset: { name: 'lead-outreach-v0.3.0-win-x64-abi137.zip.sha256', browser_download_url: 'http://x/137.sha' },
+      zipAsset: { name: 'lead-outreach-v0.3.0-win-x64.zip', browser_download_url: 'http://x/pkg.zip' },
+      sha256Asset: { name: 'lead-outreach-v0.3.0-win-x64.zip.sha256', browser_download_url: 'http://x/pkg.sha' },
     });
 
-    const missingAbi = selectReleaseAssets(release, '999');
-    expect(missingAbi).toEqual({ version: '0.3.0', zipAsset: null, sha256Asset: null });
-
-    expect(selectReleaseAssets({ ...release, draft: true }, '137')).toBeNull();
-    expect(selectReleaseAssets({ ...release, prerelease: true }, '137')).toBeNull();
-    expect(selectReleaseAssets({ ...release, tag_name: 'v0.3.0-rc.1' }, '137')).toBeNull();
+    expect(selectReleaseAssets({ ...release, assets: [] })).toEqual({ version: '0.3.0', zipAsset: null, sha256Asset: null });
+    expect(selectReleaseAssets({ ...release, draft: true })).toBeNull();
+    expect(selectReleaseAssets({ ...release, prerelease: true })).toBeNull();
+    expect(selectReleaseAssets({ ...release, tag_name: 'v0.3.0-rc.1' })).toBeNull();
   });
 
   it('parses sha256 files, dataDir rules, settings defaults, crash window, and db backups', () => {
     const hash = 'a'.repeat(64);
-    expect(parseSha256Text(`${hash}  lead-outreach-v0.2.0-win-x64-abi127.zip\n`)).toBe(hash);
+    expect(parseSha256Text(`${hash}  lead-outreach-v0.2.0-win-x64.zip\n`)).toBe(hash);
     expect(parseSha256Text(hash.toUpperCase())).toBe(hash);
     expect(parseSha256Text('not-a-hash')).toBeNull();
 
@@ -638,9 +632,9 @@ describe('launcher end-to-end flows', () => {
     expect(status?.error).toBeNull();
   });
 
-  it('writes ABI error status when no package matches the current Node ABI', async () => {
-    const rootDir = makeTempDir('home-abi-');
-    const dataDir = makeTempDir('data-abi-');
+  it('writes an error status when the release has no Windows package', async () => {
+    const rootDir = makeTempDir('home-noasset-');
+    const dataDir = makeTempDir('data-noasset-');
     const port = await getFreePort();
     const api = await startFakeReleaseServer();
 
@@ -650,7 +644,7 @@ describe('launcher end-to-end flows', () => {
     api.setRelease({
       tag_name: 'v0.2.0',
       assets: [
-        { name: 'lead-outreach-v0.2.0-win-x64-abi999.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
+        { name: 'lead-outreach-v0.2.0-linux-x64.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
       ],
     });
 
@@ -659,7 +653,6 @@ describe('launcher end-to-end flows', () => {
       dataDir,
       port,
       nodeVersion: '22.14.0',
-      abi: '127',
       env: { ...process.env, PORT: String(port) },
       releasesUrl: api.url,
       checkOnStart: false,
@@ -675,11 +668,55 @@ describe('launcher end-to-end flows', () => {
 
     await launcher.start();
     const result = await launcher.checkForUpdates();
-    expect(result.outcome).toBe('no-abi-asset');
+    expect(result.outcome).toBe('no-asset');
 
     const status = readUpdateStatus(rootDir);
     expect(status?.state).toBe('error');
-    expect(status?.error).toBe('nessun pacchetto per Node 22.14.0');
+    expect(status?.error).toBe('nessun pacchetto per Windows nella versione 0.2.0');
+    expect(readCurrentState(rootDir).current).toBe('0.1.0');
+  });
+
+  it('refuses to update when the running Node is older than 22', async () => {
+    const rootDir = makeTempDir('home-oldnode-');
+    const dataDir = makeTempDir('data-oldnode-');
+    const port = await getFreePort();
+    const api = await startFakeReleaseServer();
+
+    installVersionDir(rootDir, '0.1.0');
+    writeFileSync(join(rootDir, 'current.json'), JSON.stringify({ current: '0.1.0', previous: null, rejected: [] }));
+
+    api.setRelease({
+      tag_name: 'v0.2.0',
+      assets: [
+        { name: 'lead-outreach-v0.2.0-win-x64.zip', browser_download_url: `${api.baseUrl}/assets/nope.zip` },
+      ],
+    });
+
+    const launcher = createLauncher({
+      rootDir,
+      dataDir,
+      port,
+      nodeVersion: '20.11.0',
+      env: { ...process.env, PORT: String(port) },
+      releasesUrl: api.url,
+      checkOnStart: false,
+      checkIntervalMs: 0,
+      healthIntervalMs: 50,
+      healthTimeoutMs: 5_000,
+      shutdownTimeoutMs: 5_000,
+      silentChild: true,
+      log: () => {},
+      logError: () => {},
+    });
+    activeLaunchers.push(launcher);
+
+    await launcher.start();
+    const result = await launcher.checkForUpdates();
+    expect(result.outcome).toBe('unsupported-node');
+
+    const status = readUpdateStatus(rootDir);
+    expect(status?.state).toBe('error');
+    expect(status?.error).toBe('Node 20.11.0 non è supportato: serve Node 22 o successivo');
     expect(readCurrentState(rootDir).current).toBe('0.1.0');
   });
 

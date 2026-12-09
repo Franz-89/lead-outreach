@@ -38,7 +38,7 @@ Avvia l'app dal collegamento e apri **http://localhost:4780**.
 ### Come funzionano gli aggiornamenti automatici
 
 - Il collegamento avvia un piccolo programma (il launcher) che fa partire l'app e, all'avvio e **ogni 6 ore**, controlla se su GitHub c'è una release più nuova.
-- Se l'interruttore "Aggiornamenti automatici" in Configurazione è acceso, scarica il pacchetto giusto per la tua versione di Node, controlla il SHA-256 e passa alla nuova versione **aspettando che l'eventuale invio in corso sia finito**.
+- Se l'interruttore "Aggiornamenti automatici" in Configurazione è acceso, scarica il pacchetto, controlla il SHA-256 e passa alla nuova versione **aspettando che l'eventuale invio in corso sia finito**.
 - Se la nuova versione non si avvia, il launcher torna da solo alla precedente e non riprova quella versione finché non esce una release più nuova (rollback).
 - Prima di ogni cambio di versione il database viene copiato in `%APPDATA%\lead-outreach\backups`.
 - Da Configurazione puoi vedere la versione in uso, spegnere gli aggiornamenti automatici e premere "Controlla ora".
@@ -54,7 +54,7 @@ npm version patch   # oppure minor
 git push --follow-tags
 ```
 
-`npm version` aggiorna `package.json` e crea il tag `vX.Y.Z`; il push del tag fa partire il workflow `Release`, che esegue i test, compila i pacchetti per Node 22, 24 e 26 e pubblica la release su GitHub. Un tag con un trattino (per esempio `v0.0.0-test`) diventa una pre-release, che gli utenti non ricevono.
+`npm version` aggiorna `package.json` e crea il tag `vX.Y.Z`; il push del tag fa partire il workflow `Release`, che esegue i test, compila un unico pacchetto Windows (valido per qualsiasi Node 22 o successivo) e pubblica la release su GitHub. Un tag con un trattino (per esempio `v0.0.0-test`) diventa una pre-release, che gli utenti non ricevono.
 
 ## Installazione per sviluppatori (git clone)
 

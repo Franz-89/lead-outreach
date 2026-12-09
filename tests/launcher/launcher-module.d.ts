@@ -52,7 +52,6 @@ declare module '*/launcher/launcher.mjs' {
     rootDir?: string;
     dataDir?: string;
     port?: number;
-    abi?: string;
     nodeVersion?: string;
     releasesUrl?: string;
     checkIntervalMs?: number;
@@ -91,8 +90,8 @@ declare module '*/launcher/launcher.mjs' {
   export function parseSemver(version: string): [number, number, number] | null;
   export function compareSemver(a: string, b: string): -1 | 0 | 1;
   export function isNewerVersion(candidate: string, current: string): boolean;
-  export function expectedAssetName(version: string, abi?: string): string;
-  export function selectReleaseAssets(release: unknown, abi?: string): SelectedAssets | null;
+  export function expectedAssetName(version: string): string;
+  export function selectReleaseAssets(release: unknown): SelectedAssets | null;
   export function fetchLatestRelease(opts?: {
     releasesUrl?: string;
     fetchImpl?: typeof fetch;

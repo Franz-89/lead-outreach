@@ -10,29 +10,26 @@ permissions:
 
 jobs:
   package:
-    name: Package (Node ${{ matrix.node }})
+    name: Package
     runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: true
-      matrix:
-        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22
           cache: npm
-      - run: npm ci
+      # --ignore-scripts: every native module is N-API with bundled prebuilt binaries, so nothing is compiled.
+      - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
-      - run: npm prune --omit=dev
+      - run: npm prune --omit=dev --ignore-scripts
       - run: node scripts/package-release.mjs
         env:
           GITHUB_REF_NAME: ${{ github.ref_name }}
       - uses: actions/upload-artifact@v7
         with:
-          name: package-node${{ matrix.node }}
+          name: package
           path: release/*
           if-no-files-found: error
           retention-days: 7
@@ -48,8 +45,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: release
-          pattern: package-node*
-          merge-multiple: true
+          name: package
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

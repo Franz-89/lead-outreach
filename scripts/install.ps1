@@ -18,15 +18,14 @@ $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $node) { Fail "Node.js non e' installato. Installa Node.js 22 o successivo da https://nodejs.org e riprova." }
 $nodeMajor = [int](& node -p 'process.versions.node.split(".")[0]')
 if ($nodeMajor -lt 22) { Fail "Node.js $nodeMajor non e' supportato: serve la versione 22 o successiva. Aggiornalo da https://nodejs.org e riprova." }
-$abi = (& node -p 'process.versions.modules').Trim()
 
 Write-Host 'Cerco l''ultima versione...'
 $release = Invoke-RestMethod -Uri $apiUrl -Headers @{ 'User-Agent' = 'lead-outreach-installer'; 'Accept' = 'application/vnd.github+json' }
 $version = $release.tag_name.TrimStart('v')
-$zipName = "lead-outreach-v$version-win-x64-abi$abi.zip"
+$zipName = "lead-outreach-v$version-win-x64.zip"
 $zipAsset = $release.assets | Where-Object { $_.name -eq $zipName } | Select-Object -First 1
 $shaAsset = $release.assets | Where-Object { $_.name -eq "$zipName.sha256" } | Select-Object -First 1
-if (-not $zipAsset -or -not $shaAsset) { Fail "La versione $version non contiene un pacchetto per la tua versione di Node (modulo $abi). Prova ad aggiornare Node.js." }
+if (-not $zipAsset -or -not $shaAsset) { Fail "La versione $version non contiene un pacchetto per Windows." }
 
 $versionDir = Join-Path $root "versions\$version"
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("lead-outreach-" + [Guid]::NewGuid().ToString('N'))

@@ -38,6 +38,7 @@ export const MAX_CRASHES_IN_WINDOW = 3;
 export const RESTART_DELAY_MS = 1_000;
 export const DB_FILENAME = 'lead-outreach.sqlite';
 
+const MIN_NODE_MAJOR = 22;
 const APP_DATA_NAME = 'lead-outreach';
 const TRANSIENT_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 const RENAME_RETRIES = 3;
@@ -156,16 +157,16 @@ export function isNewerVersion(candidate, current) {
   return compareSemver(candidate, current) > 0;
 }
 
-/** Expected release zip asset name for the given version and Node ABI module number. */
-export function expectedAssetName(version, abi = process.versions.modules) {
-  return `lead-outreach-v${normalizeVersion(version)}-win-x64-abi${abi}.zip`;
+/** Expected release zip asset name for the given version (one package for every supported Node version). */
+export function expectedAssetName(version) {
+  return `lead-outreach-v${normalizeVersion(version)}-win-x64.zip`;
 }
 
 /**
- * Validates a GitHub release object and selects the zip + sha256 assets for the given ABI.
+ * Validates a GitHub release object and selects the zip + sha256 assets.
  * Returns null if the release is a draft, prerelease, or has a non-semver tag.
  */
-export function selectReleaseAssets(release, abi = process.versions.modules) {
+export function selectReleaseAssets(release) {
   if (!release || typeof release !== 'object') return null;
   if (release.draft === true || release.prerelease === true) return null;
   if (typeof release.tag_name !== 'string') return null;
@@ -173,7 +174,7 @@ export function selectReleaseAssets(release, abi = process.versions.modules) {
 
   const version = normalizeVersion(release.tag_name);
   const assets = Array.isArray(release.assets) ? release.assets : [];
-  const zipName = expectedAssetName(version, abi);
+  const zipName = expectedAssetName(version);
   const shaName = `${zipName}.sha256`;
 
   const zipAsset = assets.find((a) => a && a.name === zipName && typeof a.browser_download_url === 'string') ?? null;
@@ -479,7 +480,6 @@ export function createLauncher(options = {}) {
   const rootDir = options.rootDir ?? getRootDir(env);
   const dataDir = options.dataDir ?? getDataDir(env);
   const port = options.port ?? getPort(env);
-  const abi = options.abi ?? process.versions.modules;
   const nodeVersion = options.nodeVersion ?? process.versions.node;
   const releasesUrl = options.releasesUrl ?? (env.LEAD_OUTREACH_RELEASES_URL || DEFAULT_RELEASES_URL);
   const checkIntervalMs = options.checkIntervalMs ?? CHECK_INTERVAL_MS;
@@ -609,7 +609,7 @@ export function createLauncher(options = {}) {
         return { outcome: 'network-error', error: err };
       }
 
-      const selected = selectReleaseAssets(release, abi);
+      const selected = selectReleaseAssets(release);
       if (!selected) {
         persistStatus({ state: 'idle', checkedAt, error: null, autoUpdate });
         return { outcome: 'ignored' };
@@ -641,11 +641,19 @@ export function createLauncher(options = {}) {
         return { outcome: 'auto-update-disabled', version: releaseVersion };
       }
 
-      if (!zipAsset) {
-        const msg = `nessun pacchetto per Node ${nodeVersion}`;
+      const nodeMajor = Number.parseInt(String(nodeVersion).split('.')[0], 10);
+      if (!(nodeMajor >= MIN_NODE_MAJOR)) {
+        const msg = `Node ${nodeVersion} non è supportato: serve Node ${MIN_NODE_MAJOR} o successivo`;
         logError(`Aggiornamento a ${releaseVersion} non possibile: ${msg}.`);
         persistStatus({ state: 'error', checkedAt, latest: releaseVersion, error: msg, autoUpdate: true });
-        return { outcome: 'no-abi-asset', version: releaseVersion };
+        return { outcome: 'unsupported-node', version: releaseVersion };
+      }
+
+      if (!zipAsset) {
+        const msg = `nessun pacchetto per Windows nella versione ${releaseVersion}`;
+        logError(`Aggiornamento a ${releaseVersion} non possibile: ${msg}.`);
+        persistStatus({ state: 'error', checkedAt, latest: releaseVersion, error: msg, autoUpdate: true });
+        return { outcome: 'no-asset', version: releaseVersion };
       }
 
       if (!sha256Asset) {

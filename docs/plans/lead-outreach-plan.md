@@ -783,7 +783,7 @@ Spec §13-bis.
 - Decisione: repo pubblico, quindi le release si scaricano senza token.
 - Decisione: i dati restano in `%APPDATA%\lead-outreach` (già fuori dalla cartella dell'app); prima di passare a una nuova versione si copia il database in `backups/`.
 - Struttura dell'installazione: `%LOCALAPPDATA%\LeadOutreach\` con `launcher.mjs`, `start.cmd`, `versions\vX.Y.Z\` (pacchetto completo) e `current.json` (versione attiva e precedente).
-- Il pacchetto dipende dalla versione di Node (modulo nativo `better-sqlite3`): la release contiene un pacchetto per ogni versione principale di Node supportata, e il launcher sceglie quello giusto.
+- Un solo pacchetto per release, valido per qualsiasi Node >= 22: tutti i moduli nativi (`better-sqlite3`, `@napi-rs/keyring`, `napi-windows-process-start-time`) sono N-API con binari precompilati inclusi. Il launcher rifiuta l'aggiornamento se il Node in uso è inferiore alla 22.
 
 ### Task 10.1: Server pronto per il launcher
 
@@ -799,7 +799,7 @@ Spec §13-bis.
 **File:** `launcher/launcher.mjs` (solo moduli di Node, nessuna dipendenza), `launcher/start.cmd`, `tests/launcher/*`
 
 - [x] **Passo 1:** avvia la versione attiva come processo figlio con IPC e la riavvia se cade (massimo 3 volte in 10 minuti, poi si ferma con un messaggio chiaro)
-- [x] **Passo 2:** all'avvio e ogni 6 ore legge l'ultima release da `api.github.com/repos/Franz-89/lead-outreach/releases/latest`; se è più nuova e l'interruttore è acceso, scarica il pacchetto per la propria versione di Node e controlla lo SHA-256
+- [x] **Passo 2:** all'avvio e ogni 6 ore legge l'ultima release da `api.github.com/repos/Franz-89/lead-outreach/releases/latest`; se è più nuova e l'interruttore è acceso, scarica il pacchetto e controlla lo SHA-256
 - [x] **Passo 3:** estrae il pacchetto in `versions\vX.Y.Z\` (con `tar.exe` di Windows), copia il database in `backups/`, chiude la versione in uso con `shutdown`, avvia la nuova e controlla `GET /api/health` entro 90 secondi
 - [x] **Passo 4:** se la nuova versione non parte, torna alla precedente e segna la versione come scartata (non la riprova finché non esce una release più nuova)
 - [x] **Passo 5:** tiene solo le ultime 2 versioni in `versions\`; scrive il file di stato letto dal server
@@ -809,7 +809,7 @@ Spec §13-bis.
 
 **File:** `.github/workflows/release.yml`, `scripts/package-release.mjs`
 
-- [ ] **Passo 1:** al push di un tag `v*`: su `windows-latest`, per ogni Node supportato (22, 24, 26) `npm ci`, test, `npm run build`, `npm prune --omit=dev`, zip con `dist/`, `node_modules/`, `drizzle/`, `package.json`, `launcher/`; nome `lead-outreach-vX.Y.Z-win-x64-abi<N>.zip` più il file `.sha256`
+- [ ] **Passo 1:** al push di un tag `v*`: su `windows-latest`, su Node 22 `npm ci --ignore-scripts` (tutti i moduli nativi sono N-API con binari precompilati, quindi un solo pacchetto), test, `npm run build`, `npm prune --omit=dev --ignore-scripts`, zip con `dist/`, `node_modules/`, `drizzle/`, `package.json`, `launcher/`; nome `lead-outreach-vX.Y.Z-win-x64.zip` più il file `.sha256`
 - [ ] **Passo 2:** crea la release con i pacchetti allegati
 - [ ] **Passo 3:** prova con un tag di prova (`v0.0.0-test`, poi eliminato) e verifica che i pacchetti si scarichino; commit
 
